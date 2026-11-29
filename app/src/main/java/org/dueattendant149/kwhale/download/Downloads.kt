@@ -1,58 +1,115 @@
 package org.dueattendant149.kwhale.download
 
 import android.content.Context
-import androidx.work.Data
+import androidx.core.content.ContextCompat
+import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import java.util.concurrent.ConcurrentHashMap
+import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.model.Track
 
 object Downloads {
 
     const val WORK_TAG = "kwhale-download"
-    const val TRACK_TAG_PREFIX = "track:"
-    private val enqueuedTracks = ConcurrentHashMap<String, Track>()
+    const val BATCH_WORK_NAME = "kwhale-batch-download"
 
     fun enqueue(context: Context, track: Track, replaceExisting: Boolean = false) {
-        val remoteId = track.remoteId ?: return
-        enqueuedTracks[remoteId] = track
-        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setInputData(
-                Data.Builder()
-                    .putString(DownloadWorker.KEY_ID, remoteId)
-                    .putString(DownloadWorker.KEY_STREAM_URL, track.streamUrl)
-                    .putString(DownloadWorker.KEY_TITLE, track.title)
-                    .putString(DownloadWorker.KEY_ARTIST, track.artist)
-                    .putString(DownloadWorker.KEY_COVER_URL, track.coverUrl)
-                    .putInt(DownloadWorker.KEY_DURATION_SEC, track.durationSec)
-                    .build(),
-            )
-            .addTag(WORK_TAG)
-            .addTag("$TRACK_TAG_PREFIX$remoteId")
-            .build()
-
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            "download-$remoteId",
-            if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
-            request,
-        )
+        enqueueAll(context, listOf(track), replaceExisting = replaceExisting)
     }
 
-    fun enqueueAll(context: Context, tracks: List<Track>): Int {
-        var queued = 0
-        tracks.forEach { track ->
-            if (!track.remoteId.isNullOrBlank()) {
-                enqueue(context, track)
-                queued++
-            }
+    fun enqueueAll(
+        context: Context,
+        tracks: List<Track>,
+        replaceExisting: Boolean = false,
+    ): Int {
+        if (tracks.isEmpty()) return 0
+        val app = context.applicationContext as KwhaleApp
+        val downloadedIds = app.downloads.all()
+            .asSequence()
+            .filter { it.file().exists() }
+            .map { it.remoteId }
+            .toSet()
+
+        val queued = app.downloadQueue.enqueueBatch(
+            tracks = tracks,
+            alreadyDownloadedIds = downloadedIds,
+            replaceExisting = replaceExisting,
+        )
+        if (queued > 0) {
+            scheduleWorker(context, wifiOnly = app.settings.downloadWifiOnly, replaceConstraints = false)
         }
         return queued
     }
 
     fun cancel(context: Context, remoteId: String) {
+        val app = context.applicationContext as KwhaleApp
+        app.downloadQueue.remove(remoteId)
         WorkManager.getInstance(context).cancelUniqueWork("download-$remoteId")
+        if (app.downloadQueue.pendingCount() == 0) {
+            WorkManager.getInstance(context).cancelUniqueWork(BATCH_WORK_NAME)
+        }
     }
 
-    fun pendingMetadata(remoteId: String): Track? = enqueuedTracks[remoteId]
+    fun cancelAllPending(context: Context) {
+        val app = context.applicationContext as KwhaleApp
+        app.downloadQueue.clearAll()
+        WorkManager.getInstance(context).cancelUniqueWork(BATCH_WORK_NAME)
+    }
+
+    fun rescheduleIfPending(context: Context) {
+        val app = context.applicationContext as KwhaleApp
+        if (app.downloadQueue.pendingCount() > 0) {
+            scheduleWorker(context, wifiOnly = app.settings.downloadWifiOnly, replaceConstraints = true)
+        }
+    }
+
+    fun pendingMetadata(context: Context, remoteId: String): Track? {
+        val app = context.applicationContext as KwhaleApp
+        return app.downloadQueue.find(remoteId)?.toUiTrack()
+    }
+
+    private fun scheduleWorker(
+        context: Context,
+        wifiOnly: Boolean,
+        replaceConstraints: Boolean,
+    ) {
+        val appContext = context.applicationContext
+        val wm = WorkManager.getInstance(appContext)
+        val request = buildBatchRequest(wifiOnly)
+
+        if (replaceConstraints) {
+            wm.enqueueUniqueWork(BATCH_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+            return
+        }
+
+        val future = wm.getWorkInfosForUniqueWork(BATCH_WORK_NAME)
+        future.addListener(
+            {
+                val infos = runCatching { future.get() }.getOrNull().orEmpty()
+                val app = appContext as KwhaleApp
+                if (app.downloadQueue.pendingCount() == 0) return@addListener
+                val hasQueued = infos.any {
+                    it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED
+                }
+                if (hasQueued) return@addListener
+                val isRunning = infos.any { it.state == WorkInfo.State.RUNNING }
+                val policy = if (isRunning) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP
+                wm.enqueueUniqueWork(BATCH_WORK_NAME, policy, request)
+            },
+            ContextCompat.getMainExecutor(appContext),
+        )
+    }
+
+    private fun buildBatchRequest(wifiOnly: Boolean) =
+        OneTimeWorkRequestBuilder<BatchDownloadWorker>()
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                    .build(),
+            )
+            .addTag(WORK_TAG)
+            .build()
 }

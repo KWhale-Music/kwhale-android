@@ -16,11 +16,16 @@ import okhttp3.OkHttpClient
 import org.dueattendant149.kwhale.analytics.EventTracker
 import org.dueattendant149.kwhale.data.ApiReactionGateway
 import org.dueattendant149.kwhale.data.ContentCache
+import org.dueattendant149.kwhale.data.LibraryRepository
 import org.dueattendant149.kwhale.data.SearchSession
+import org.dueattendant149.kwhale.data.toApiStub
 import org.dueattendant149.kwhale.update.AppUpdater
 import org.dueattendant149.kwhale.data.TrackReactionStore
 import org.dueattendant149.kwhale.download.DownloadObserver
+import org.dueattendant149.kwhale.download.DownloadQueueStore
 import org.dueattendant149.kwhale.download.DownloadStore
+import org.dueattendant149.kwhale.download.Downloads
+import java.io.File
 import org.dueattendant149.kwhale.network.ApiConfig
 import org.dueattendant149.kwhale.network.ApiFactory
 import org.dueattendant149.kwhale.network.HostPolicyInterceptor
@@ -41,7 +46,13 @@ class KwhaleApp : Application() {
     lateinit var downloads: DownloadStore
         private set
 
+    lateinit var downloadQueue: DownloadQueueStore
+        private set
+
     lateinit var downloadObserver: DownloadObserver
+        private set
+
+    lateinit var library: LibraryRepository
         private set
 
     lateinit var reactions: TrackReactionStore
@@ -77,14 +88,30 @@ class KwhaleApp : Application() {
         cache = ContentCache(this)
         settings = SettingsStore(this)
         downloads = DownloadStore(this)
+        downloadQueue = DownloadQueueStore(File(filesDir, "download-queue-v1.json"))
         widgetSnapshot = PlayerSnapshotStore(this)
         initApiAndEvents(settings.apiBaseUrl)
-        player = Media3Player(this, appScope, downloads, events)
-        downloadObserver = DownloadObserver(this, downloads, appScope)
+        library = LibraryRepository(
+            apiProvider = { api },
+            cache = cache,
+            scope = appScope,
+        )
+        cache.onLibraryInvalidated = { library.markStale() }
+        player = Media3Player(this, appScope, downloads, events, settings)
+        downloadObserver = DownloadObserver(downloads, downloadQueue, appScope)
         reactions = TrackReactionStore(
             gateway = ApiReactionGateway(apiProvider = { api }, eventsProvider = { events }),
             scope = appScope,
             onPlayerTrackLiked = { id, liked -> player.updateTrackLiked(id, liked) },
+            onTrackLikedChanged = { track, liked ->
+                val rid = track.remoteId
+                if (!rid.isNullOrBlank()) {
+                    library.onTrackLiked(track.toApiStub(), rid, liked)
+                    if (liked && settings.autoDownloadLikes) {
+                        Downloads.enqueue(this, track)
+                    }
+                }
+            },
         )
 
         appScope.launch {
@@ -105,6 +132,8 @@ class KwhaleApp : Application() {
 
     fun reconfigureApi(newBaseUrl: String) {
         settings.apiBaseUrl = newBaseUrl
+        library.clear()
+        cache.invalidateLibrary()
         initApiAndEvents(settings.apiBaseUrl)
     }
 

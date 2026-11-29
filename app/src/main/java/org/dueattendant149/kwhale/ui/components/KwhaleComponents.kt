@@ -414,11 +414,12 @@ fun SectionHeader(
     modifier: Modifier = Modifier,
     action: String? = null,
     onAction: (() -> Unit)? = null,
+    topPadding: androidx.compose.ui.unit.Dp = KwhaleSpacing.xl,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = KwhaleSpacing.xl, bottom = KwhaleSpacing.xs),
+            .padding(top = topPadding, bottom = KwhaleSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

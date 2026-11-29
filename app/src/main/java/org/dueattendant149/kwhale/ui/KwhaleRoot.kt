@@ -212,6 +212,11 @@ fun KwhaleRoot(
             onPlayerOpened()
         }
     }
+    LaunchedEffect(app.player) {
+        app.player.autoOpenRequests.collect {
+            showPlayer = true
+        }
+    }
     LaunchedEffect(deepLinkUri) {
         val raw = deepLinkUri ?: return@LaunchedEffect
         onDeepLinkHandled()

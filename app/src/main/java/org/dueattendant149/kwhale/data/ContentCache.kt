@@ -59,13 +59,19 @@ class ContentCache(context: Context) {
         return file.isFile && System.currentTimeMillis() - file.lastModified() < ttlMs
     }
 
+    @Volatile
+    var onLibraryInvalidated: (() -> Unit)? = null
+
     fun invalidate(key: String) {
         memory.remove(key)
         file(key).delete()
     }
 
     fun invalidateHome() = invalidate(HOME)
-    fun invalidateLibrary() = invalidate(LIBRARY)
+    fun invalidateLibrary() {
+        invalidate(LIBRARY)
+        onLibraryInvalidated?.invoke()
+    }
     fun invalidateProfile() = invalidate(PROFILE)
     fun invalidateSearchBootstrap() = invalidate(SEARCH_BOOTSTRAP)
 

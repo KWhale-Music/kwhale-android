@@ -21,6 +21,8 @@ data class LibrarySnapshot(
     val tracks: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val albums: List<Album> = emptyList(),
+    val totalTracks: Int = tracks.size,
+    val syncedAtMs: Long = 0L,
 )
 
 @Serializable

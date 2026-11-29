@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
@@ -90,7 +91,7 @@ import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.data.CollectionSnapshot
 import org.dueattendant149.kwhale.data.ContentCache
-import org.dueattendant149.kwhale.data.LibrarySnapshot
+import org.dueattendant149.kwhale.data.filterAndSortLibraryTracks
 import org.dueattendant149.kwhale.data.toUi
 import org.dueattendant149.kwhale.design.KwhalePlural
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
@@ -253,7 +254,13 @@ fun CollectionScreen(
                         .joinToString(" · ")
                     cover = album.imageUrl(app.api)
                     isFavorite = album.isFavorite
-                    tracks = album.tracks.ifEmpty { app.api.albumTracks(collectionId).items }
+                    tracks = if (album.tracks.isNotEmpty() && album.tracks.size >= album.trackCount) {
+                        album.tracks
+                    } else {
+                        collectPagedTracks { cursor ->
+                            app.api.albumTracks(collectionId, cursor = cursor, limit = 100)
+                        }
+                    }
                 }
                 "artist" -> {
                     val artist = app.api.artist(collectionId)
@@ -275,7 +282,13 @@ fun CollectionScreen(
                     canEdit = playlist.permissions.canEdit
                     isOwned = playlist.permissions.canEdit
                     isFollowed = playlist.isFollowed
-                    tracks = playlist.tracks.ifEmpty { app.api.playlistTracks(collectionId).items }
+                    tracks = if (playlist.tracks.isNotEmpty() && playlist.tracks.size >= playlist.trackCount) {
+                        playlist.tracks
+                    } else {
+                        collectPagedTracks { cursor ->
+                            app.api.playlistTracks(collectionId, cursor = cursor, limit = 100)
+                        }
+                    }
                 }
                 else -> error("Неизвестная коллекция")
             }
@@ -792,28 +805,31 @@ fun CollectionScreen(
                                     }
                                 },
                                 enabled = tracks.isNotEmpty(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Слушать")
+                                Text("Слушать", maxLines = 1, softWrap = false)
                             }
                             FilledTonalButton(
                                 onClick = {
                                     if (tracks.isNotEmpty()) {
                                         app.player.playQueue(
-                                            tracks.shuffled().map { it.toUi(app.api) },
-                                            0,
+                                            tracks = tracks.map { it.toUi(app.api) },
+                                            startIndex = -1,
                                             surface = collectionSurface,
+                                            shuffleOverride = true,
                                         )
                                     }
                                 },
                                 enabled = tracks.isNotEmpty(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Icon(Icons.Rounded.Shuffle, null, Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Перемешать")
+                                Text("Перемешать", maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -974,10 +990,18 @@ fun CollectionScreen(
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
+                val pendingOffline = (tracks.size - offlineDownloadedCount - offlineActiveCount).coerceAtLeast(0)
                 ListItem(
                     headlineContent = { Text("На устройство (офлайн)") },
                     supportingContent = {
-                        Text("Сохранить в память устройства (${KwhalePlural.tracks(tracks.size)})")
+                        Text(
+                            when {
+                                tracks.isEmpty() -> "В коллекции нет треков"
+                                offlineDownloadedCount >= tracks.size -> "Все ${tracks.size} уже скачаны"
+                                offlineActiveCount > 0 -> "Скачано $offlineDownloadedCount из ${tracks.size} · в очереди $offlineActiveCount"
+                                else -> "Скачано $offlineDownloadedCount из ${tracks.size} · осталось $pendingOffline"
+                            },
+                        )
                     },
                     leadingContent = {
                         Icon(Icons.Rounded.DownloadForOffline, contentDescription = null)
@@ -988,6 +1012,26 @@ fun CollectionScreen(
                         downloadAllToDevice()
                     },
                 )
+                if (offlineDownloadedCount > 0 || offlineActiveCount > 0) {
+                    ListItem(
+                        headlineContent = { Text("Удалить скачанное с устройства") },
+                        supportingContent = { Text("Освободить место (${KwhalePlural.tracks(offlineDownloadedCount)})") },
+                        leadingContent = {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable {
+                            showDownloadSheet = false
+                            tracks.forEach { t ->
+                                Downloads.cancel(context, t.id)
+                                app.downloads.remove(t.id)
+                            }
+                            scope.launch {
+                                snackbarHost?.showSnackbar("Удалены офлайн-копии этой коллекции")
+                            }
+                        },
+                    )
+                }
                 ListItem(
                     headlineContent = { Text("На сервер (в библиотеку)") },
                     supportingContent = {
@@ -1286,12 +1330,10 @@ private fun AddTracksSheet(
 ) {
     val scope = rememberCoroutineScope()
     val sheetSnackbar = remember { SnackbarHostState() }
-    val cached = remember {
-        app.cache.read(ContentCache.LIBRARY, LibrarySnapshot.serializer())?.tracks.orEmpty()
-    }
-    var all by remember { mutableStateOf(cached) }
-    var ready by remember { mutableStateOf(all.isNotEmpty()) }
-    var loading by remember { mutableStateOf(all.isEmpty()) }
+    val libState by app.library.state.collectAsState()
+    val all = libState.tracks
+    val ready = !libState.isInitialLoading || all.isNotEmpty()
+    val loading = libState.isInitialLoading && all.isEmpty()
     var loadError by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
@@ -1299,40 +1341,15 @@ private fun AddTracksSheet(
     var saving by remember { mutableStateOf(false) }
 
     LaunchedEffect(reloadKey) {
-        if (all.isNotEmpty() && app.cache.isFresh(ContentCache.LIBRARY, 30_000)) {
-            ready = true
-            loading = false
-            return@LaunchedEffect
-        }
-        loading = all.isEmpty()
-        runCatching { app.api.libraryTracks(limit = 200).items }
-            .onSuccess { fresh ->
-                if (fresh.isNotEmpty()) all = fresh
-                loadError = null
-                ready = true
-            }
-            .onFailure {
-                loadError = it.message ?: "Ошибка сети"
-                if (all.isEmpty()) ready = true
-            }
-        loading = false
+        val res = app.library.ensureSynced(force = reloadKey > 0)
+        loadError = res.exceptionOrNull()?.message
     }
 
-    var filtered by remember { mutableStateOf<List<ApiTrack>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    LaunchedEffect(query, all, existingIds) {
-        if (query.isBlank()) {
-            searching = false
-            filtered = all.filter { track -> track.id !in existingIds }
-        } else {
-            searching = true
-            delay(250)
-            filtered = runCatching {
-                app.api.libraryTracks(limit = 100, query = query.trim()).items
-            }.getOrDefault(emptyList()).filter { track -> track.id !in existingIds }
-            searching = false
-        }
+    val filtered = remember(all, query, existingIds) {
+        filterAndSortLibraryTracks(all, query = query, sort = "default")
+            .filter { track -> track.id !in existingIds }
     }
+    val searching = false
 
     ModalBottomSheet(
         onDismissRequest = { if (!saving) onDismiss() },
@@ -1494,4 +1511,23 @@ private fun LatestReleaseCard(
             }
         }
     }
+}
+
+private suspend fun collectPagedTracks(
+    fetch: suspend (cursor: String?) -> org.dueattendant149.kwhale.network.model.TracksPage,
+): List<ApiTrack> {
+    val result = mutableListOf<ApiTrack>()
+    val seen = HashSet<String>(128)
+    var cursor: String? = null
+    var safety = 0
+    do {
+        val page = fetch(cursor)
+        for (item in page.items) {
+            if (seen.add(item.id)) result.add(item)
+        }
+        val next = page.nextCursor
+        if (next == null || next == cursor || page.items.isEmpty() || ++safety > 100) break
+        cursor = next
+    } while (true)
+    return result
 }

@@ -846,6 +846,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TracksPage' }
 
+  /library/tracks/order:
+    put:
+      tags: [Library]
+      operationId: reorderLibraryTracks
+      summary: Задать порядок любимых треков в библиотеке (created_at DESC)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlaylistReorder' }
+      responses:
+        '200':
+          description: Порядок любимых треков обновлён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TracksReorderResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
   /library/playlists:
     get:
       tags: [Library]
@@ -1580,6 +1598,14 @@ components:
           minItems: 1
           maxItems: 5000
           items: { type: string }
+
+    TracksReorderResult:
+      type: object
+      required: [updated, matched, total]
+      properties:
+        updated: { type: integer }
+        matched: { type: integer }
+        total: { type: integer }
 
     LikeAllResult:
       type: object

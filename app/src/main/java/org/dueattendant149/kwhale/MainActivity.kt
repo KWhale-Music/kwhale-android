@@ -127,6 +127,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             runCatching { app.api.logout() }
             app.settings.loggedIn = false
+            app.library.clear()
+            app.cache.invalidateLibrary()
             startActivity(
                 Intent(this@MainActivity, AuthActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

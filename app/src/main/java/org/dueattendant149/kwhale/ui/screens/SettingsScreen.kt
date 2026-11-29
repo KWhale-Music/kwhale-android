@@ -59,6 +59,7 @@ import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.BuildConfig
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
+import org.dueattendant149.kwhale.download.Downloads
 import org.dueattendant149.kwhale.player.PlaybackCache
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 
@@ -79,6 +80,14 @@ fun SettingsScreen(
     val showAccount = remember { mutableStateOf(false) }
     val settings = app.settings
     var prefetchEnabled by remember { mutableStateOf(settings.prefetchEnabled) }
+    var persistShuffleRepeat by remember { mutableStateOf(settings.persistShuffleRepeat) }
+    var preserveUpNext by remember { mutableStateOf(settings.preserveUpNextOnQueueReplace) }
+    var previousRestarts by remember { mutableStateOf(settings.previousRestartsTrack) }
+    var artworkSwipe by remember { mutableStateOf(settings.artworkSwipeEnabled) }
+    var skipOnDislike by remember { mutableStateOf(settings.skipOnDislike) }
+    var autoOpenPlayer by remember { mutableStateOf(settings.autoOpenPlayerOnPlay) }
+    var autoDownloadLikes by remember { mutableStateOf(settings.autoDownloadLikes) }
+    var downloadWifiOnly by remember { mutableStateOf(settings.downloadWifiOnly) }
     val scope = rememberCoroutineScope()
     val llmEndpoint = remember { mutableStateOf(settings.llmEndpoint) }
     val llmApiKey = remember { mutableStateOf(settings.llmApiKey) }
@@ -128,7 +137,94 @@ fun SettingsScreen(
                 showAccount.value = true
             }
             SettingsRow("Оформление", icon = Icons.Rounded.Palette, onClick = onAppearance)
+            SettingsRow("Уведомления", icon = Icons.Rounded.Notifications) {
+                val granted = Build.VERSION.SDK_INT < 33 ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    scope.launch { snackbar?.showSnackbar("Уведомления включены") }
+                } else if (Build.VERSION.SDK_INT >= 33) {
+                    notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SettingsSectionLabel("Воспроизведение и очередь")
+            SettingsToggleRow(
+                title = "Сохранять перемешивание и повтор",
+                subtitle = "Восстанавливать выбранные режимы после перезапуска",
+                checked = persistShuffleRepeat,
+                onCheckedChange = {
+                    persistShuffleRepeat = it
+                    settings.persistShuffleRepeat = it
+                },
+            )
+            SettingsToggleRow(
+                title = "Сохранять «Играть следующим»",
+                subtitle = "Не очищать добавленные треки при запуске другого плейлиста",
+                checked = preserveUpNext,
+                onCheckedChange = {
+                    preserveUpNext = it
+                    settings.preserveUpNextOnQueueReplace = it
+                },
+            )
+            SettingsToggleRow(
+                title = "«Назад» перезапускает трек",
+                subtitle = "Нажатие после 3 секунд воспроизведения возвращает в начало трека",
+                checked = previousRestarts,
+                onCheckedChange = {
+                    previousRestarts = it
+                    settings.previousRestartsTrack = it
+                },
+            )
+            SettingsToggleRow(
+                title = "Свайп по обложке",
+                subtitle = "Переключать треки смахиванием обложки влево/вправо",
+                checked = artworkSwipe,
+                onCheckedChange = {
+                    artworkSwipe = it
+                    settings.artworkSwipeEnabled = it
+                },
+            )
+            SettingsToggleRow(
+                title = "Пропускать при дизлайке",
+                subtitle = "Автоматически переходить к следующему треку",
+                checked = skipOnDislike,
+                onCheckedChange = {
+                    skipOnDislike = it
+                    settings.skipOnDislike = it
+                },
+            )
+            SettingsToggleRow(
+                title = "Открывать плеер при запуске",
+                subtitle = "Разворачивать экран плеера при включении трека или плейлиста",
+                checked = autoOpenPlayer,
+                onCheckedChange = {
+                    autoOpenPlayer = it
+                    settings.autoOpenPlayerOnPlay = it
+                },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            SettingsSectionLabel("Офлайн и кэш")
             SettingsRow("Загрузки", icon = Icons.Rounded.CloudDownload, onClick = onDownloads)
+            SettingsToggleRow(
+                title = "Автоскачивание лайков",
+                subtitle = "Сохранять новые любимые треки в память устройства",
+                checked = autoDownloadLikes,
+                onCheckedChange = {
+                    autoDownloadLikes = it
+                    settings.autoDownloadLikes = it
+                },
+            )
+            SettingsToggleRow(
+                title = "Скачивать только по Wi-Fi",
+                subtitle = "Приостанавливать фоновые загрузки в мобильной сети",
+                checked = downloadWifiOnly,
+                onCheckedChange = {
+                    downloadWifiOnly = it
+                    settings.downloadWifiOnly = it
+                    Downloads.rescheduleIfPending(context)
+                },
+            )
             SettingsToggleRow(
                 title = "Предзагрузка очереди",
                 subtitle = "5 треков вперёд. Wi-Fi — целиком, мобильная сеть — 4 МБ на трек",
@@ -141,23 +237,8 @@ fun SettingsScreen(
             SettingsRow("Кэш воспроизведения", icon = Icons.Rounded.PlayCircle) {
                 showCache.value = true
             }
-            SettingsRow("Уведомления", icon = Icons.Rounded.Notifications) {
-                val granted = Build.VERSION.SDK_INT < 33 ||
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED
-                if (granted) {
-                    scope.launch { snackbar?.showSnackbar("Уведомления включены") }
-                } else if (Build.VERSION.SDK_INT >= 33) {
-                    notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Text(
-                "AI-микс (LLM)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
+            SettingsSectionLabel("AI-микс (LLM)")
             OutlinedTextField(
                 value = llmEndpoint.value,
                 onValueChange = { llmEndpoint.value = it; settings.llmEndpoint = it },
@@ -312,6 +393,16 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+@Composable
+private fun SettingsSectionLabel(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+    )
 }
 
 @Composable

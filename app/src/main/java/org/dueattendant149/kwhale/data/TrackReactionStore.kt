@@ -61,6 +61,7 @@ class TrackReactionStore(
     private val gateway: ReactionGateway,
     private val scope: CoroutineScope,
     private val onPlayerTrackLiked: (trackLocalId: Long, isLiked: Boolean) -> Unit = { _, _ -> },
+    private val onTrackLikedChanged: (track: UiTrack, isLiked: Boolean) -> Unit = { _, _ -> },
 ) {
     private val _likedOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val likedOverrides: StateFlow<Map<String, Boolean>> = _likedOverrides.asStateFlow()
@@ -118,6 +119,7 @@ class TrackReactionStore(
             try {
                 if (nextLiked) gateway.like(remoteId) else gateway.unlike(remoteId)
                 if (nextLiked) gateway.emitLike(track, surface) else gateway.emitUnlike(track, surface)
+                onTrackLikedChanged(track.copy(isLiked = nextLiked), nextLiked)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {

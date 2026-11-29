@@ -7,7 +7,10 @@ import org.dueattendant149.kwhale.model.Track
 import org.dueattendant149.kwhale.model.Visibility
 import org.dueattendant149.kwhale.network.KwhaleApi
 import org.dueattendant149.kwhale.network.model.Album as ApiAlbum
+import org.dueattendant149.kwhale.network.model.AlbumRef
 import org.dueattendant149.kwhale.network.model.Artist as ApiArtist
+import org.dueattendant149.kwhale.network.model.ArtistRef
+import org.dueattendant149.kwhale.network.model.ImageRef
 import org.dueattendant149.kwhale.network.model.Playlist as ApiPlaylist
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
 
@@ -81,3 +84,31 @@ internal fun ApiPlaylist.toUi(api: KwhaleApi): Playlist = Playlist(
     canEdit = permissions.canEdit,
     canDelete = permissions.canDelete,
 )
+
+internal fun Track.toApiStub(): ApiTrack? {
+    val rid = remoteId?.takeIf { it.isNotBlank() } ?: return null
+    val coverId = coverUrl
+        ?.substringAfter("/images/", missingDelimiterValue = "")
+        ?.substringBefore("?")
+        ?.takeIf { it.isNotBlank() && it != "placeholder" }
+    return ApiTrack(
+        id = rid,
+        title = title,
+        artists = listOfNotNull(
+            artist.takeIf { it.isNotBlank() }?.let { name ->
+                ArtistRef(id = artistRemoteId ?: "unknown-$rid", name = name)
+            },
+        ),
+        album = album?.takeIf { it.isNotBlank() }?.let { albumTitle ->
+            AlbumRef(id = albumRemoteId ?: "album-$rid", title = albumTitle)
+        },
+        durationMs = durationSec.toLong() * 1000L,
+        explicit = isExplicit,
+        cover = coverId?.let { ImageRef(id = it) },
+        year = year,
+        isLiked = isLiked,
+        isDisliked = isDisliked,
+        hasLyrics = hasLyrics,
+        isCensorshipReported = isCensorshipReported,
+    )
+}

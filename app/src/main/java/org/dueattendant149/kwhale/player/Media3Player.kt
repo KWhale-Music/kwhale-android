@@ -17,11 +17,15 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.dueattendant149.kwhale.SettingsStore
 import org.dueattendant149.kwhale.analytics.EventTracker
 import org.dueattendant149.kwhale.download.DownloadStore
 import org.dueattendant149.kwhale.model.Track
@@ -35,6 +39,7 @@ class Media3Player(
     private val scope: CoroutineScope,
     private val downloads: DownloadStore,
     private val events: EventTracker,
+    private val settings: SettingsStore,
 ) {
 
     private val sessionToken = SessionToken(
@@ -46,9 +51,13 @@ class Media3Player(
         MediaController.Builder(context, sessionToken).buildAsync()
 
     private var controller: MediaController? = null
-    private var queue: List<Track> = emptyList()
+    private val planner = QueuePlanner(
+        initialShuffle = settings.persistShuffleRepeat && settings.shuffleEnabled,
+    )
+    private var desiredRepeatMode: RepeatMode =
+        if (settings.persistShuffleRepeat) settings.repeatMode else RepeatMode.OFF
+    private val queue: List<Track> get() = planner.tracks
     private var pendingQueue: List<Track>? = null
-    private var pendingIndex: Int = 0
     private var currentSurface: String = "player"
     private var currentMixId: String? = null
     private var lastIndex: Int = 0
@@ -63,11 +72,19 @@ class Media3Player(
     val activeSurface: String get() = currentSurface
     val activeMixId: String? get() = currentMixId
 
-    private val _state = MutableStateFlow(PlaybackState())
+    private val _state = MutableStateFlow(
+        PlaybackState(
+            shuffle = planner.shuffleEnabled,
+            repeatMode = desiredRepeatMode,
+        ),
+    )
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
     private val _playbackError = MutableStateFlow<String?>(null)
     val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
+
+    private val _autoOpenRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val autoOpenRequests: SharedFlow<Unit> = _autoOpenRequests.asSharedFlow()
 
     private fun syncListenedClock(isPlayingNow: Boolean) {
         val started = activePlayStartedElapsedMs
@@ -133,6 +150,13 @@ class Media3Player(
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = publish()
 
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            if (shuffleModeEnabled) {
+                controller?.shuffleModeEnabled = false
+            }
+            publish()
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             syncListenedClock(isPlaying)
             publish()
@@ -168,22 +192,26 @@ class Media3Player(
                 Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> {
                     finalizeTrack(prevIdx, endedNaturally = true)
                     resetTrackTelemetry(newIdx)
+                    planner.onIndexChanged(newIdx)
                     queue.getOrNull(newIdx)?.let { events.play(it, currentSurface, currentMixId) }
                 }
                 Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> {
                     if (prevIdx != newIdx) {
                         finalizeTrack(prevIdx, endedNaturally = false)
                         resetTrackTelemetry(newIdx)
+                        planner.onIndexChanged(newIdx)
                         queue.getOrNull(newIdx)?.let { events.play(it, currentSurface, currentMixId) }
                     }
                 }
                 Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> {
                     finalizeTrack(prevIdx, endedNaturally = true)
                     resetTrackTelemetry(newIdx)
+                    planner.onIndexChanged(newIdx)
                     queue.getOrNull(newIdx)?.let { events.repeat(it, currentSurface, 0L, currentMixId) }
                 }
                 else -> {
                     lastIndex = newIdx
+                    planner.onIndexChanged(newIdx)
                 }
             }
             publish()
@@ -230,9 +258,17 @@ class Media3Player(
     init {
         controllerFuture.addListener(
             {
-                controller = runCatching { controllerFuture.get() }.getOrNull()
-                controller?.addListener(listener)
-                pendingQueue?.let { playQueue(it, pendingIndex, currentSurface, currentMixId) }
+                val ctrl = runCatching { controllerFuture.get() }.getOrNull()
+                controller = ctrl
+                if (ctrl != null) {
+                    ctrl.addListener(listener)
+                    ctrl.shuffleModeEnabled = false
+                    ctrl.repeatMode = toPlayerRepeatMode(desiredRepeatMode)
+                    if (pendingQueue != null && !planner.isEmpty) {
+                        pendingQueue = null
+                        applyPlannedQueueToController(ctrl)
+                    }
+                }
                 publish()
             },
             ContextCompat.getMainExecutor(context),
@@ -251,57 +287,84 @@ class Media3Player(
         startIndex: Int = 0,
         surface: String = "player",
         mixId: String? = null,
+        shuffleOverride: Boolean? = null,
     ) {
         if (tracks.isEmpty()) return
         val previous = controller
-        if (queue.isNotEmpty() && previous != null) {
+        if (!planner.isEmpty && previous != null) {
             finalizeTrack(previous.currentMediaItemIndex, endedNaturally = false)
         }
         currentSurface = surface
         currentMixId = mixId?.takeIf { it.isNotBlank() }
         events.setPlaybackContext(currentSurface, currentMixId)
         _playbackError.value = null
+
+        val changed = planner.playQueue(
+            items = tracks,
+            startIndex = startIndex,
+            shuffleOverride = shuffleOverride,
+            preserveUpNext = settings.preserveUpNextOnQueueReplace,
+        )
+        if (!changed) return
+        persistPlaybackModes()
+
+        val plannedTracks = planner.tracks
+        val safeIndex = planner.currentIndex.coerceIn(0, plannedTracks.lastIndex)
         val current = controller
         if (current == null) {
-            pendingQueue = tracks
-            pendingIndex = startIndex
+            pendingQueue = plannedTracks
             // Publish optimistic buffering state before MediaController finishes binding
             // so cold-start deep links do not immediately collapse the full-screen player.
-            val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
             _state.value = PlaybackState(
-                queue = tracks,
+                queue = plannedTracks,
                 index = safeIndex,
                 isPlaying = false,
                 isBuffering = true,
-                durationMs = tracks[safeIndex].durationSec * 1000L,
+                shuffle = planner.shuffleEnabled,
+                repeatMode = desiredRepeatMode,
+                durationMs = plannedTracks[safeIndex].durationSec * 1000L,
             )
+            if (settings.autoOpenPlayerOnPlay) {
+                _autoOpenRequests.tryEmit(Unit)
+            }
             return
         }
         pendingQueue = null
-        queue = tracks
+        applyPlannedQueueToController(current)
+        if (settings.autoOpenPlayerOnPlay) {
+            _autoOpenRequests.tryEmit(Unit)
+        }
+        publish()
+    }
+
+    private fun applyPlannedQueueToController(current: MediaController) {
+        val plannedTracks = planner.tracks
+        if (plannedTracks.isEmpty()) return
+        val safeIndex = planner.currentIndex.coerceIn(0, plannedTracks.lastIndex)
+        current.shuffleModeEnabled = false
+        current.repeatMode = toPlayerRepeatMode(desiredRepeatMode)
         playRequestedAt = SystemClock.elapsedRealtime()
         loggedReadyKey = null
-        val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        val items = plannedTracks.map(::mediaItemFor)
+        setMediaItemsSafely(current, items, safeIndex)
         resetTrackTelemetry(safeIndex, playing = true)
-        val items = tracks.map(::mediaItemFor)
-        current.setMediaItems(items, safeIndex, 0L)
         current.prepare()
         current.play()
-        queue.getOrNull(safeIndex)?.let { events.play(it, currentSurface, currentMixId) }
-        publish()
+        plannedTracks.getOrNull(safeIndex)?.let { events.play(it, currentSurface, currentMixId) }
     }
 
     /** Insert [track] right after the currently playing item (or start playback if idle). */
     fun playNext(track: Track, surface: String = "player", mixId: String? = null) {
         val current = controller
-        if (queue.isEmpty() || current == null) {
+        if (planner.isEmpty || current == null) {
             playQueue(listOf(track), 0, surface, mixId)
             return
         }
-        val insertIndex = (current.currentMediaItemIndex + 1).coerceIn(0, queue.size)
-        val mutable = queue.toMutableList()
-        mutable.add(insertIndex, track)
-        queue = mutable
+        val liveIdx = current.currentMediaItemIndex
+        if (liveIdx in planner.tracks.indices) {
+            planner.onIndexChanged(liveIdx)
+        }
+        val insertIndex = planner.playNext(track)
         current.addMediaItem(insertIndex, mediaItemFor(track))
         publish()
     }
@@ -324,26 +387,32 @@ class Media3Player(
     /** Append [tracks] to the end of the queue without interrupting playback. */
     fun addQueue(tracks: List<Track>, surface: String = "player", mixId: String? = null) {
         if (tracks.isEmpty()) return
-        if (queue.isEmpty()) {
+        if (planner.isEmpty) {
             currentSurface = surface
             currentMixId = mixId?.takeIf { it.isNotBlank() }
             events.setPlaybackContext(currentSurface, currentMixId)
         }
+        val wasEmpty = planner.isEmpty
+        val appended = planner.addQueue(tracks)
+        if (appended.isEmpty()) return
+
         val current = controller
         if (current == null) {
-            pendingQueue = (pendingQueue ?: emptyList()) + tracks
+            pendingQueue = planner.tracks
+            val idx = planner.currentIndex.coerceIn(0, planner.tracks.lastIndex)
+            _state.value = _state.value.copy(
+                queue = planner.tracks,
+                index = idx,
+                shuffle = planner.shuffleEnabled,
+                repeatMode = desiredRepeatMode,
+            )
             return
         }
-        val wasEmpty = queue.isEmpty()
-        queue = queue + tracks
-        current.addMediaItems(tracks.map(::mediaItemFor))
         if (wasEmpty) {
-            playRequestedAt = SystemClock.elapsedRealtime()
-            loggedReadyKey = null
-            resetTrackTelemetry(0, playing = true)
-            current.prepare()
-            current.play()
-            queue.getOrNull(0)?.let { events.play(it, currentSurface, currentMixId) }
+            pendingQueue = null
+            applyPlannedQueueToController(current)
+        } else {
+            addMediaItemsChunked(current, current.mediaItemCount, appended.map(::mediaItemFor))
         }
         publish()
     }
@@ -385,7 +454,7 @@ class Media3Player(
     fun previous() {
         val current = controller ?: return
         val curIdx = current.currentMediaItemIndex
-        if (current.currentPosition > 3_000L) {
+        if (settings.previousRestartsTrack && current.currentPosition > 3_000L) {
             current.seekTo(0L)
             queue.getOrNull(curIdx)?.let {
                 events.seek(it, currentSurface, 0L, currentMixId)
@@ -439,54 +508,73 @@ class Media3Player(
             stop()
             return
         }
-        val mutable = queue.toMutableList()
-        mutable.removeAt(index)
-        queue = mutable
+        if (!planner.removeAt(index)) return
+        if (completedForIdx == index) completedForIdx = -1
+        else if (index < completedForIdx) completedForIdx -= 1
+        if (finalizedForIdx == index) finalizedForIdx = -1
+        else if (index < finalizedForIdx) finalizedForIdx -= 1
         current.removeMediaItem(index)
+        lastIndex = current.currentMediaItemIndex.coerceIn(0, queue.lastIndex)
+        planner.onIndexChanged(lastIndex)
         publish()
     }
 
     fun moveInQueue(fromIndex: Int, toIndex: Int) {
         val current = controller ?: return
-        if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) return
-        val mutable = queue.toMutableList()
-        val item = mutable.removeAt(fromIndex)
-        mutable.add(toIndex, item)
-        queue = mutable
+        if (!planner.move(fromIndex, toIndex)) return
+        completedForIdx = remapMovedIndex(completedForIdx, fromIndex, toIndex)
+        finalizedForIdx = remapMovedIndex(finalizedForIdx, fromIndex, toIndex)
         current.moveMediaItem(fromIndex, toIndex)
+        lastIndex = current.currentMediaItemIndex.coerceIn(0, queue.lastIndex)
+        planner.onIndexChanged(lastIndex)
         publish()
     }
 
     fun updateTrackLiked(trackId: Long, isLiked: Boolean) {
-        queue = queue.map { if (it.id == trackId) it.copy(isLiked = isLiked) else it }
+        planner.updateTrackLiked(trackId, isLiked)
+        publish()
+    }
+
+    fun setShuffleEnabled(enabled: Boolean) {
+        val current = controller
+        if (current != null && !planner.isEmpty) {
+            val liveIdx = current.currentMediaItemIndex
+            if (liveIdx in planner.tracks.indices) planner.onIndexChanged(liveIdx)
+        }
+        val patch = planner.setShuffle(enabled)
+        persistPlaybackModes()
+        if (current != null && patch != null) {
+            applyQueuePatch(current, patch)
+        }
         publish()
     }
 
     fun toggleShuffle() {
-        val current = controller ?: return
-        current.shuffleModeEnabled = !current.shuffleModeEnabled
-        publish()
+        setShuffleEnabled(!planner.shuffleEnabled)
     }
 
     fun toggleRepeat() {
-        val current = controller ?: return
-        val nextMode = when (current.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
+        desiredRepeatMode = when (desiredRepeatMode) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
         }
-        current.repeatMode = nextMode
-        if (nextMode != Player.REPEAT_MODE_OFF) {
-            queue.getOrNull(current.currentMediaItemIndex)?.let {
-                events.repeat(it, currentSurface, current.currentPosition.coerceAtLeast(0L), currentMixId)
+        val current = controller
+        if (current != null) {
+            current.repeatMode = toPlayerRepeatMode(desiredRepeatMode)
+            if (desiredRepeatMode != RepeatMode.OFF) {
+                queue.getOrNull(current.currentMediaItemIndex)?.let {
+                    events.repeat(it, currentSurface, current.currentPosition.coerceAtLeast(0L), currentMixId)
+                }
             }
         }
+        persistPlaybackModes()
         publish()
     }
 
     fun stop() {
         val current = controller
-        if (queue.isNotEmpty()) {
+        if (!planner.isEmpty) {
             val idx = current?.currentMediaItemIndex ?: lastIndex
             finalizeTrack(idx, endedNaturally = false)
         }
@@ -494,10 +582,13 @@ class Media3Player(
             stop()
             clearMediaItems()
         }
-        queue = emptyList()
+        planner.clear()
         pendingQueue = null
         resetTrackTelemetry(0, playing = false)
-        _state.value = PlaybackState()
+        _state.value = PlaybackState(
+            shuffle = planner.shuffleEnabled,
+            repeatMode = desiredRepeatMode,
+        )
     }
 
     fun release() {
@@ -508,26 +599,103 @@ class Media3Player(
     }
 
     private fun publish() {
-        if (queue.isEmpty()) return
-        val current = controller ?: return
-        val duration = current.duration.takeIf { it > 0L }
-            ?: queue.getOrNull(current.currentMediaItemIndex)?.let { it.durationSec * 1000L }
-            ?: 0L
-        val mappedRepeat = when (current.repeatMode) {
-            Player.REPEAT_MODE_ALL -> RepeatMode.ALL
-            Player.REPEAT_MODE_ONE -> RepeatMode.ONE
-            else -> RepeatMode.OFF
+        if (planner.isEmpty) {
+            if (_state.value.queue.isNotEmpty() ||
+                _state.value.shuffle != planner.shuffleEnabled ||
+                _state.value.repeatMode != desiredRepeatMode
+            ) {
+                _state.value = PlaybackState(
+                    shuffle = planner.shuffleEnabled,
+                    repeatMode = desiredRepeatMode,
+                )
+            }
+            return
         }
+        val current = controller ?: return
+        val q = planner.tracks
+        val safeIdx = current.currentMediaItemIndex.coerceIn(0, q.lastIndex)
+        planner.onIndexChanged(safeIdx)
+        val duration = current.duration.takeIf { it > 0L }
+            ?: q.getOrNull(safeIdx)?.let { it.durationSec * 1000L }
+            ?: 0L
         _state.value = PlaybackState(
-            queue = queue,
-            index = current.currentMediaItemIndex.coerceIn(0, queue.lastIndex),
+            queue = q,
+            index = safeIdx,
             isPlaying = current.isPlaying,
             isBuffering = current.playbackState == Player.STATE_BUFFERING,
             positionMs = current.currentPosition.coerceAtLeast(0L),
-            shuffle = current.shuffleModeEnabled,
-            repeatMode = mappedRepeat,
+            shuffle = planner.shuffleEnabled,
+            repeatMode = desiredRepeatMode,
             durationMs = duration,
         )
+    }
+
+    private fun persistPlaybackModes() {
+        if (settings.persistShuffleRepeat) {
+            settings.shuffleEnabled = planner.shuffleEnabled
+            settings.repeatMode = desiredRepeatMode
+        }
+    }
+
+    private fun applyQueuePatch(current: MediaController, patch: QueuePatch) {
+        current.shuffleModeEnabled = false
+        val total = current.mediaItemCount
+        if (total == 0) return
+        val oldIdx = current.currentMediaItemIndex.coerceIn(0, total - 1)
+        if (oldIdx + 1 < total) {
+            current.removeMediaItems(oldIdx + 1, total)
+        }
+        if (oldIdx > 0) {
+            current.removeMediaItems(0, oldIdx)
+        }
+        addMediaItemsChunked(current, current.mediaItemCount, patch.afterCurrent.map(::mediaItemFor))
+        addMediaItemsChunked(current, 0, patch.beforeCurrent.map(::mediaItemFor))
+        val newIdx = current.currentMediaItemIndex.coerceIn(0, planner.tracks.lastIndex.coerceAtLeast(0))
+        completedForIdx = if (completedForIdx == oldIdx) newIdx else -1
+        finalizedForIdx = if (finalizedForIdx == oldIdx) newIdx else -1
+        lastIndex = newIdx
+        planner.onIndexChanged(newIdx)
+    }
+
+    private fun setMediaItemsSafely(
+        current: MediaController,
+        items: List<MediaItem>,
+        startIndex: Int,
+    ) {
+        if (items.size <= IPC_MEDIA_ITEM_CHUNK) {
+            current.setMediaItems(items, startIndex, 0L)
+            return
+        }
+        current.setMediaItems(listOf(items[startIndex]), 0, 0L)
+        addMediaItemsChunked(current, 0, items.subList(0, startIndex))
+        addMediaItemsChunked(current, current.mediaItemCount, items.subList(startIndex + 1, items.size))
+    }
+
+    private fun addMediaItemsChunked(
+        current: MediaController,
+        startIndex: Int,
+        items: List<MediaItem>,
+    ) {
+        if (items.isEmpty()) return
+        var cursor = startIndex
+        for (chunk in items.chunked(IPC_MEDIA_ITEM_CHUNK)) {
+            current.addMediaItems(cursor, chunk)
+            cursor += chunk.size
+        }
+    }
+
+    private fun remapMovedIndex(idx: Int, fromIndex: Int, toIndex: Int): Int = when {
+        idx < 0 -> idx
+        idx == fromIndex -> toIndex
+        fromIndex < idx && toIndex >= idx -> idx - 1
+        fromIndex > idx && toIndex <= idx -> idx + 1
+        else -> idx
+    }
+
+    private fun toPlayerRepeatMode(mode: RepeatMode): Int = when (mode) {
+        RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+        RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+        RepeatMode.ONE -> Player.REPEAT_MODE_ONE
     }
 
     private fun readablePlaybackError(error: PlaybackException): String = when (error.errorCode) {
@@ -591,5 +759,9 @@ class Media3Player(
         }
         downloads.localUriFor(track.streamUrl)?.let { return it }
         return Uri.parse(track.streamUrl.orEmpty())
+    }
+
+    private companion object {
+        const val IPC_MEDIA_ITEM_CHUNK = 250
     }
 }

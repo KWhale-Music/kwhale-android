@@ -2,6 +2,7 @@ package org.dueattendant149.kwhale
 
 import android.content.Context
 import org.dueattendant149.kwhale.design.ThemeMode
+import org.dueattendant149.kwhale.player.RepeatMode
 
 class SettingsStore(context: Context) {
 
@@ -57,6 +58,52 @@ class SettingsStore(context: Context) {
     var prefetchEnabled: Boolean
         get() = prefs.getBoolean("prefetch_enabled", true)
         set(value) { prefs.edit().putBoolean("prefetch_enabled", value).apply() }
+
+    // ── Persisted playback modes ─────────────────────────────────────────
+    var shuffleEnabled: Boolean
+        get() = prefs.getBoolean("shuffle_enabled", false)
+        set(value) { prefs.edit().putBoolean("shuffle_enabled", value).apply() }
+
+    var repeatMode: RepeatMode
+        get() {
+            val raw = prefs.getString("repeat_mode", RepeatMode.OFF.name).orEmpty()
+            return runCatching { RepeatMode.valueOf(raw) }.getOrDefault(RepeatMode.OFF)
+        }
+        set(value) { prefs.edit().putString("repeat_mode", value.name).apply() }
+
+    // ── Playback & UX preferences ───────────────────────────────────────
+    var persistShuffleRepeat: Boolean
+        get() = prefs.getBoolean("persist_shuffle_repeat", true)
+        set(value) { prefs.edit().putBoolean("persist_shuffle_repeat", value).apply() }
+
+    var preserveUpNextOnQueueReplace: Boolean
+        get() = prefs.getBoolean("preserve_up_next_on_queue_replace", false)
+        set(value) { prefs.edit().putBoolean("preserve_up_next_on_queue_replace", value).apply() }
+
+    var previousRestartsTrack: Boolean
+        get() = prefs.getBoolean("previous_restarts_track", true)
+        set(value) { prefs.edit().putBoolean("previous_restarts_track", value).apply() }
+
+    var artworkSwipeEnabled: Boolean
+        get() = prefs.getBoolean("artwork_swipe_enabled", true)
+        set(value) { prefs.edit().putBoolean("artwork_swipe_enabled", value).apply() }
+
+    var skipOnDislike: Boolean
+        get() = prefs.getBoolean("skip_on_dislike", true)
+        set(value) { prefs.edit().putBoolean("skip_on_dislike", value).apply() }
+
+    var autoOpenPlayerOnPlay: Boolean
+        get() = prefs.getBoolean("auto_open_player_on_play", false)
+        set(value) { prefs.edit().putBoolean("auto_open_player_on_play", value).apply() }
+
+    // ── Offline downloads ────────────────────────────────────────────────
+    var autoDownloadLikes: Boolean
+        get() = prefs.getBoolean("auto_download_likes", false)
+        set(value) { prefs.edit().putBoolean("auto_download_likes", value).apply() }
+
+    var downloadWifiOnly: Boolean
+        get() = prefs.getBoolean("download_wifi_only", false)
+        set(value) { prefs.edit().putBoolean("download_wifi_only", value).apply() }
 
     companion object {
         fun normalizeBaseUrl(raw: String): String =

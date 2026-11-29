@@ -65,6 +65,7 @@ import org.dueattendant149.kwhale.BuildConfig
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.data.ContentCache
 import org.dueattendant149.kwhale.data.ProfileSnapshot
+import org.dueattendant149.kwhale.data.uploadAudioTrackFromUri
 import org.dueattendant149.kwhale.design.KwhalePlural
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.network.model.EnrichmentProposal
@@ -108,22 +109,8 @@ fun ProfileScreen(
         uploading = true
         scope.launch {
             runCatching {
-                val display = uri.lastPathSegment?.substringAfterLast('/') ?: "upload.mp3"
-                val ext = display.substringAfterLast('.', "mp3")
-                val temp = File(context.cacheDir, "upload_${System.currentTimeMillis()}.$ext")
-                try {
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            temp.outputStream().use { output -> input.copyTo(output) }
-                        } ?: error("Не удалось прочитать файл")
-                    }
-                    app.api.uploadTrack(temp, title = display.substringBeforeLast('.'))
-                } finally {
-                    temp.delete()
-                }
+                uploadAudioTrackFromUri(context, app, uri)
             }.onSuccess {
-                app.cache.invalidateLibrary()
-                app.cache.invalidateProfile()
                 trackCount += 1
                 reloadKey += 1
                 snackbarHost?.showSnackbar("Трек загружен в библиотеку")

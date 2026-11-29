@@ -253,12 +253,15 @@ fun PlayerScreen(
     @Composable
     fun PlayerArtworkCard(modifier: Modifier = Modifier) {
         val shape = RoundedCornerShape(20.dp)
+        val swipeEnabled = app.settings.artworkSwipeEnabled
         val swipeThresholdPx = with(density) { 72.dp.toPx() }
         val maxSwipePx = with(density) { 140.dp.toPx() }
         val flingVelocityPx = with(density) { 900.dp.toPx() } // fast flick skips even over a short drag
 
         Box(
-            modifier = modifier.pointerInput(artwork.id) {
+            modifier = modifier.let { base ->
+                if (!swipeEnabled) base
+                else base.pointerInput(artwork.id) {
                 var totalDrag = 0f
                 val velocityTracker = VelocityTracker()
                 // Track phase: 1:1 with the finger; past the travel limit the
@@ -310,6 +313,7 @@ fun PlayerScreen(
                         scope.launch { artworkSwipeOffset.snapTo(totalDrag) }
                     }
                 }
+            }
             },
         ) {
             AnimatedContent(
@@ -391,7 +395,7 @@ fun PlayerScreen(
                             track = track,
                             surface = "player",
                             onChanged = { nowDisliked ->
-                                if (nowDisliked) app.player.next()
+                                if (nowDisliked && app.settings.skipOnDislike) app.player.next()
                             },
                             onError = ::showPlayerMsg,
                         )

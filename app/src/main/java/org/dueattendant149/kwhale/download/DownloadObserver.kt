@@ -1,8 +1,5 @@
 package org.dueattendant149.kwhale.download
 
-import android.content.Context
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -26,67 +23,48 @@ data class ActiveDownloadItem(
 )
 
 /**
- * Combines persistent [DownloadStore] entries with live [WorkManager] progress
- * so track menus, collection pages, and DownloadsScreen update in real time.
+ * Combines persistent [DownloadStore] entries with durable [DownloadQueueStore]
+ * items so track menus, collection pages, library, and DownloadsScreen update in real time.
  */
 class DownloadObserver(
-    context: Context,
-    private val store: DownloadStore,
+    store: DownloadStore,
+    queueStore: DownloadQueueStore,
     scope: CoroutineScope,
 ) {
-    private val workManager = WorkManager.getInstance(context.applicationContext)
-
     val downloadedTracks: StateFlow<List<DownloadedTrack>> = store.tracks
 
     val statusesByRemoteId: StateFlow<Map<String, TrackDownloadStatus>> = combine(
         store.tracks,
-        workManager.getWorkInfosByTagFlow(Downloads.WORK_TAG),
-    ) { completed, workInfos ->
-        val map = LinkedHashMap<String, TrackDownloadStatus>(completed.size + workInfos.size)
+        queueStore.items,
+    ) { completed, queued ->
+        val map = LinkedHashMap<String, TrackDownloadStatus>(completed.size + queued.size)
         completed.forEach { track ->
             map[track.remoteId] = TrackDownloadStatus.Downloaded(track)
         }
-        workInfos.forEach { info ->
-            val remoteId = info.tags
-                .firstOrNull { it.startsWith(Downloads.TRACK_TAG_PREFIX) }
-                ?.removePrefix(Downloads.TRACK_TAG_PREFIX)
-                ?: return@forEach
-            if (map[remoteId] is TrackDownloadStatus.Downloaded) return@forEach
-            when (info.state) {
-                WorkInfo.State.ENQUEUED,
-                WorkInfo.State.BLOCKED,
-                -> map[remoteId] = TrackDownloadStatus.Queued
-
-                WorkInfo.State.RUNNING -> {
-                    val progress = info.progress.getInt(DownloadWorker.KEY_PROGRESS, 0).coerceIn(0, 100)
-                    map[remoteId] = TrackDownloadStatus.Downloading(progress)
-                }
-
-                WorkInfo.State.FAILED -> map[remoteId] = TrackDownloadStatus.Failed
-                WorkInfo.State.SUCCEEDED,
-                WorkInfo.State.CANCELLED,
-                -> Unit
+        queued.forEach { item ->
+            if (map[item.remoteId] is TrackDownloadStatus.Downloaded) return@forEach
+            map[item.remoteId] = when (item.status) {
+                DownloadQueueStatus.QUEUED -> TrackDownloadStatus.Queued
+                DownloadQueueStatus.DOWNLOADING -> TrackDownloadStatus.Downloading(item.progressPercent.coerceIn(0, 100))
+                DownloadQueueStatus.FAILED -> TrackDownloadStatus.Failed
             }
         }
         map
     }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
-    val activeDownloads: StateFlow<List<ActiveDownloadItem>> = statusesByRemoteId
-        .map { map ->
-            map.entries.mapNotNull { (id, status) ->
-                when (status) {
-                    TrackDownloadStatus.Queued,
-                    is TrackDownloadStatus.Downloading,
-                    TrackDownloadStatus.Failed,
-                    -> ActiveDownloadItem(
-                        remoteId = id,
-                        status = status,
-                        track = Downloads.pendingMetadata(id),
-                    )
-                    TrackDownloadStatus.NotDownloaded,
-                    is TrackDownloadStatus.Downloaded,
-                    -> null
+    val activeDownloads: StateFlow<List<ActiveDownloadItem>> = queueStore.items
+        .map { queued ->
+            queued.map { item ->
+                val status = when (item.status) {
+                    DownloadQueueStatus.QUEUED -> TrackDownloadStatus.Queued
+                    DownloadQueueStatus.DOWNLOADING -> TrackDownloadStatus.Downloading(item.progressPercent.coerceIn(0, 100))
+                    DownloadQueueStatus.FAILED -> TrackDownloadStatus.Failed
                 }
+                ActiveDownloadItem(
+                    remoteId = item.remoteId,
+                    status = status,
+                    track = item.toUiTrack(),
+                )
             }
         }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())

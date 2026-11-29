@@ -1,5 +1,9 @@
 package org.dueattendant149.kwhale.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,21 +24,26 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,15 +59,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
-import org.dueattendant149.kwhale.data.ContentCache
-import org.dueattendant149.kwhale.data.LibrarySnapshot
+import org.dueattendant149.kwhale.data.filterAndSortLibraryTracks
 import org.dueattendant149.kwhale.data.toUi
+import org.dueattendant149.kwhale.data.uploadAudioTrackFromUri
 import org.dueattendant149.kwhale.design.KwhalePlural
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
+import org.dueattendant149.kwhale.download.Downloads
+import org.dueattendant149.kwhale.download.TrackDownloadStatus
 import org.dueattendant149.kwhale.network.model.PlaylistCreate
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
 import org.dueattendant149.kwhale.ui.components.AlbumCard
@@ -73,10 +87,10 @@ import org.dueattendant149.kwhale.ui.components.TrackRowSkeleton
 import org.dueattendant149.kwhale.ui.components.imageUrl
 
 private val trackSortModes = listOf(
-    "default" to "По умолчанию",
-    "added" to "Недавно добавленные",
-    "title" to "По названию",
-    "artist" to "По артисту",
+    "default" to "Порядок",
+    "added" to "Новые",
+    "title" to "Название",
+    "artist" to "Артист",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,116 +103,76 @@ fun LibraryScreen(
     onDownloads: () -> Unit,
     onSearch: () -> Unit = {},
 ) {
-    val cached = remember { app.cache.read(ContentCache.LIBRARY, LibrarySnapshot.serializer()) }
-    var tracks by remember { mutableStateOf(cached?.tracks.orEmpty()) }
-    var playlists by remember { mutableStateOf(cached?.playlists.orEmpty()) }
-    var albums by remember { mutableStateOf(cached?.albums.orEmpty()) }
-    var loading by remember { mutableStateOf(cached == null) }
-    var loadingTracks by remember { mutableStateOf(false) }
-    var loadingMore by remember { mutableStateOf(false) }
-    var nextCursor by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbarHost.current
+    val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
+
+    val libState by app.library.state.collectAsState()
+    val likedOverrides by app.reactions.likedOverrides.collectAsState()
+    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsState()
+    val activeDownloads by app.downloadObserver.activeDownloads.collectAsState()
+    val playerState by app.player.state.collectAsState()
+    val currentRemoteId = playerState.current?.remoteId
+
     var selectedSort by remember { mutableStateOf("default") }
     var trackQuery by remember { mutableStateOf("") }
+    var searchExpanded by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
     var refreshing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
 
+    var showAddMenu by remember { mutableStateOf(false) }
+    var uploadingTrack by remember { mutableStateOf(false) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var newPlaylistTitle by remember { mutableStateOf("") }
     var creatingPlaylist by remember { mutableStateOf(false) }
     var createError by remember { mutableStateOf<String?>(null) }
+    var showDownloadDialog by remember { mutableStateOf(false) }
 
-    val likedOverrides by app.reactions.likedOverrides.collectAsState()
-    val playerState by app.player.state.collectAsState()
-    val currentRemoteId = playerState.current?.remoteId
-    val snackbar = LocalSnackbarHost.current
-    val scope = rememberCoroutineScope()
-    val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
+    val uploadLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null || uploadingTrack) return@rememberLauncherForActivityResult
+        uploadingTrack = true
+        scope.launch {
+            runCatching { uploadAudioTrackFromUri(context, app, uri) }
+                .onSuccess {
+                    snackbar?.showSnackbar("Трек загружен в библиотеку")
+                }
+                .onFailure { err ->
+                    snackbar?.showSnackbar("Ошибка загрузки: ${err.message ?: "неизвестная ошибка"}")
+                }
+            uploadingTrack = false
+        }
+    }
 
     LaunchedEffect(reload) {
-        if (reload == 0 && cached != null && app.cache.isFresh(ContentCache.LIBRARY, 30_000)) {
-            loading = false
-            refreshing = false
-            return@LaunchedEffect
-        }
-        loading = cached == null && tracks.isEmpty() && playlists.isEmpty() && albums.isEmpty()
-        error = null
-        runCatching {
-            val playlistsPage = app.api.libraryPlaylists(limit = 100)
-            val albumsPage = app.api.libraryAlbums(limit = 100)
-            playlists = playlistsPage.items
-            albums = albumsPage.items
-            app.cache.write(
-                ContentCache.LIBRARY,
-                LibrarySnapshot.serializer(),
-                LibrarySnapshot(tracks, playlistsPage.items, albumsPage.items),
-            )
-        }.onFailure { err ->
-            val msg = err.message ?: "Ошибка сети"
-            error = msg
-            if (tracks.isNotEmpty() || playlists.isNotEmpty() || albums.isNotEmpty()) {
-                snackbar?.showSnackbar("Не удалось обновить: $msg")
-            }
-        }
-        loading = false
+        val force = reload > 0
+        val res = app.library.ensureSynced(force = force)
         refreshing = false
-    }
-
-    // Liked tracks: the library shows the COMPLETE list inline (no separate
-    // «Все треки» screen) — first page here, cursor pages on scroll.
-    LaunchedEffect(reload, selectedSort, trackQuery) {
-        if (trackQuery.isNotBlank()) delay(250) // debounce typing
-        loadingTracks = true
-        runCatching {
-            val page = app.api.libraryTracks(
-                limit = 100,
-                sort = selectedSort,
-                query = trackQuery.trim().ifBlank { null },
-            )
-            tracks = page.items
-            nextCursor = page.nextCursor
-            app.cache.write(
-                ContentCache.LIBRARY,
-                LibrarySnapshot.serializer(),
-                LibrarySnapshot(page.items, playlists, albums),
-            )
-        }.onFailure { err ->
-            if (tracks.isEmpty()) error = err.message ?: "Ошибка сети"
-            else snackbar?.showSnackbar("Не удалось обновить список")
-        }
-        loadingTracks = false
-        refreshing = false
-    }
-
-    fun loadMoreTracks() {
-        val cursor = nextCursor ?: return
-        if (loadingMore) return
-        loadingMore = true
-        scope.launch {
-            runCatching {
-                app.api.libraryTracks(
-                    cursor = cursor,
-                    limit = 100,
-                    sort = selectedSort,
-                    query = trackQuery.trim().ifBlank { null },
-                )
-            }.onSuccess { page ->
-                tracks = (tracks + page.items).distinctBy { it.id }
-                nextCursor = page.nextCursor
-            }.onFailure {
-                snackbar?.showSnackbar("Не удалось догрузить треки")
-            }
-            loadingMore = false
+        val err = res.exceptionOrNull()
+        val hasContent = libState.tracks.isNotEmpty() || libState.playlists.isNotEmpty() || libState.albums.isNotEmpty()
+        if (err != null && hasContent && force) {
+            snackbar?.showSnackbar("Не удалось обновить: ${err.message ?: "ошибка сети"}")
         }
     }
 
-    if (loading && tracks.isEmpty() && playlists.isEmpty() && albums.isEmpty()) {
+    LaunchedEffect(searchExpanded) {
+        if (searchExpanded) {
+            runCatching { searchFocus.requestFocus() }
+        }
+    }
+
+    val allTracks = libState.tracks
+    val playlists = libState.playlists
+    val albums = libState.albums
+
+    if (libState.isInitialLoading && allTracks.isEmpty() && playlists.isEmpty() && albums.isEmpty()) {
         LibrarySkeleton()
         return
     }
-    if (error != null && tracks.isEmpty() && playlists.isEmpty() && albums.isEmpty()) {
+    if (libState.syncError != null && allTracks.isEmpty() && playlists.isEmpty() && albums.isEmpty()) {
         ErrorState(
-            message = error ?: "Ошибка сети",
+            message = libState.syncError ?: "Ошибка сети",
             onRetry = { reload++ },
             secondaryAction = "Скачанные треки",
             onSecondaryAction = onDownloads,
@@ -236,6 +210,40 @@ fun LibraryScreen(
         )
     }
 
+    val filteredCollections = remember(collections, trackQuery) {
+        val needle = trackQuery.trim().lowercase()
+        if (needle.isEmpty()) collections
+        else collections.filter {
+            it.title.lowercase().contains(needle) || it.subtitle.lowercase().contains(needle)
+        }
+    }
+
+    val displayedTracks = remember(allTracks, trackQuery, selectedSort) {
+        filterAndSortLibraryTracks(allTracks, query = trackQuery, sort = selectedSort)
+    }
+
+    val playableTracks = remember(displayedTracks, likedOverrides) {
+        displayedTracks.filter { track -> app.reactions.isLiked(track.id, track.isLiked, likedOverrides) }
+    }
+
+    val offlineDownloadedCount = remember(allTracks, downloadStatuses) {
+        allTracks.count { downloadStatuses[it.id] is TrackDownloadStatus.Downloaded }
+    }
+    val offlineActiveCount = remember(allTracks, downloadStatuses) {
+        allTracks.count { st ->
+            val d = downloadStatuses[st.id]
+            d is TrackDownloadStatus.Downloading || d is TrackDownloadStatus.Queued
+        }
+    }
+    val pendingOfflineTracks = remember(allTracks, downloadStatuses) {
+        allTracks.filter { track ->
+            val st = downloadStatuses[track.id]
+            st !is TrackDownloadStatus.Downloaded &&
+                st !is TrackDownloadStatus.Downloading &&
+                st !is TrackDownloadStatus.Queued
+        }
+    }
+
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = {
@@ -253,7 +261,7 @@ fun LibraryScreen(
             contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
-                top = 12.dp,
+                top = 8.dp,
                 bottom = 28.dp + miniPlayerBottom,
             ),
         ) {
@@ -261,35 +269,133 @@ fun LibraryScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "Библиотека",
                         style = MaterialTheme.typography.headlineLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = {
-                        createError = null
-                        newPlaylistTitle = ""
-                        showCreatePlaylist = true
-                    }) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Создать плейлист")
+                    IconButton(
+                        onClick = {
+                            if (searchExpanded) {
+                                trackQuery = ""
+                                searchExpanded = false
+                            } else {
+                                searchExpanded = true
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = if (searchExpanded) "Закрыть поиск" else "Поиск по библиотеке",
+                        )
                     }
-                    IconButton(onClick = onSearch) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Поиск")
+                    Box {
+                        IconButton(onClick = { showAddMenu = true }) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Добавить в библиотеку")
+                        }
+                        DropdownMenu(
+                            expanded = showAddMenu,
+                            onDismissRequest = { showAddMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Загрузить трек") },
+                                leadingIcon = { Icon(Icons.Rounded.Upload, contentDescription = null) },
+                                onClick = {
+                                    showAddMenu = false
+                                    uploadLauncher.launch(arrayOf("audio/*"))
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Создать плейлист") },
+                                leadingIcon = {
+                                    Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null)
+                                },
+                                onClick = {
+                                    showAddMenu = false
+                                    createError = null
+                                    newPlaylistTitle = ""
+                                    showCreatePlaylist = true
+                                },
+                            )
+                        }
                     }
                     IconButton(onClick = onDownloads) {
-                        Icon(Icons.Rounded.Download, contentDescription = "Скачано")
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Скачано",
+                            tint = if (activeDownloads.isNotEmpty()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
                     }
                 }
             }
 
-            if (collections.isNotEmpty()) {
-                item { SectionHeader("Коллекции", action = "Все", onAction = { onSeeAll("collections") }) }
+            item {
+                AnimatedVisibility(visible = searchExpanded) {
+                    OutlinedTextField(
+                        value = trackQuery,
+                        onValueChange = { trackQuery = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 6.dp)
+                            .focusRequester(searchFocus),
+                        placeholder = { Text("Поиск по библиотеке") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (trackQuery.isNotEmpty()) {
+                                IconButton(onClick = { trackQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Очистить")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                    )
+                }
+            }
+
+            if (uploadingTrack) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Загрузка трека в библиотеку…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            if (filteredCollections.isNotEmpty()) {
+                item {
+                    SectionHeader(
+                        title = "Коллекции",
+                        action = if (trackQuery.isBlank()) "Все" else null,
+                        onAction = if (trackQuery.isBlank()) {
+                            { onSeeAll("collections") }
+                        } else {
+                            null
+                        },
+                        topPadding = 4.dp,
+                    )
+                }
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(collections, key = { it.key }) { collection ->
+                        items(filteredCollections, key = { it.key }) { collection ->
                             AlbumCard(
                                 title = collection.title,
                                 artist = collection.subtitle,
@@ -302,45 +408,91 @@ fun LibraryScreen(
                 }
             }
 
-            if (tracks.isNotEmpty() || trackQuery.isNotBlank() || selectedSort != "default") {
+            if (allTracks.isNotEmpty()) {
                 item {
-                    Spacer(Modifier.size(16.dp))
-                    Button(
-                        onClick = {
-                            app.player.playQueue(
-                                tracks.shuffled().map { it.toUi(app.api) },
-                                0,
-                                surface = "library",
-                            )
-                        },
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        enabled = tracks.isNotEmpty(),
+                            .padding(top = 14.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Rounded.Shuffle, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Перемешать всё")
-                    }
-                    SectionHeader(title = "Любимые треки")
-                    OutlinedTextField(
-                        value = trackQuery,
-                        onValueChange = { trackQuery = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                        placeholder = { Text("Поиск по любимым") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (trackQuery.isNotBlank()) {
-                                IconButton(onClick = { trackQuery = "" }) {
-                                    Icon(Icons.Rounded.Clear, contentDescription = "Очистить")
-                                }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Любимые треки",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val countText = if (trackQuery.isNotBlank()) {
+                                "Найдено: ${displayedTracks.size} из ${allTracks.size}"
+                            } else {
+                                KwhalePlural.tracks(maxOf(allTracks.size, libState.totalTracks))
                             }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(24.dp),
-                    )
+                            Text(
+                                text = countText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = {
+                                val queueSource = playableTracks.ifEmpty { displayedTracks }
+                                if (queueSource.isNotEmpty()) {
+                                    app.player.playQueue(
+                                        tracks = queueSource.map { it.toUi(app.api) },
+                                        startIndex = -1,
+                                        surface = "library",
+                                        shuffleOverride = true,
+                                    )
+                                }
+                            },
+                            enabled = displayedTracks.isNotEmpty(),
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = "Перемешать всё")
+                        }
+                        FilledTonalIconButton(
+                            onClick = { showDownloadDialog = true },
+                            enabled = allTracks.isNotEmpty(),
+                        ) {
+                            Icon(
+                                imageVector = if (pendingOfflineTracks.isEmpty() && allTracks.isNotEmpty()) {
+                                    Icons.Rounded.DownloadDone
+                                } else {
+                                    Icons.Rounded.DownloadForOffline
+                                },
+                                contentDescription = "Скачать библиотеку офлайн",
+                            )
+                        }
+                    }
+
+                    if (offlineActiveCount > 0 || offlineDownloadedCount > 0) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (offlineActiveCount > 0) {
+                                    "Офлайн-загрузка: $offlineDownloadedCount из ${allTracks.size} · в очереди $offlineActiveCount"
+                                } else {
+                                    "Доступно офлайн: $offlineDownloadedCount из ${allTracks.size}"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            if (offlineActiveCount > 0) {
+                                val progress = offlineDownloadedCount.toFloat() / allTracks.size.coerceAtLeast(1)
+                                LinearProgressIndicator(
+                                    progress = { progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(trackSortModes, key = { it.first }) { (sortKey, label) ->
                             FilterChip(
@@ -352,20 +504,31 @@ fun LibraryScreen(
                     }
                     Spacer(Modifier.size(4.dp))
                 }
-                if (loadingTracks) {
-                    item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+
+                if (libState.isSyncing) {
+                    item {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp),
+                        )
+                    }
                 }
-                itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+
+                itemsIndexed(displayedTracks, key = { _, track -> track.id }) { index, track ->
                     TrackRow(
                         track = track,
                         api = app.api,
                         liked = app.reactions.isLiked(track.id, track.isLiked, likedOverrides),
                         isCurrent = track.id == currentRemoteId,
                         onClick = {
-                            app.player.playQueue(tracks.map { it.toUi(app.api) }, index, surface = "library")
+                            app.player.playQueue(
+                                tracks = displayedTracks.map { it.toUi(app.api) },
+                                startIndex = index,
+                                surface = "library",
+                            )
                         },
                         onToggleLike = {
-                            app.cache.invalidateLibrary()
                             app.reactions.toggleLike(track, app.api, "library") { msg ->
                                 scope.launch { snackbar?.showSnackbar(msg) }
                             }
@@ -374,46 +537,29 @@ fun LibraryScreen(
                         modifier = Modifier.animateItem(),
                     )
                 }
-                if (nextCursor != null) {
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            OutlinedButton(
-                                onClick = { loadMoreTracks() },
-                                enabled = !loadingMore,
-                            ) {
-                                if (loadingMore) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                } else {
-                                    Text("Загрузить ещё")
-                                }
-                            }
-                        }
-                    }
-                }
-                if (tracks.isEmpty() && !loadingTracks) {
+
+                if (displayedTracks.isEmpty()) {
                     item {
                         EmptyState(
                             title = "Ничего не найдено",
-                            message = "Попробуйте изменить запрос или сортировку",
+                            message = "Попробуйте изменить запрос",
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
-            } else if (loadingTracks) {
-                items(5) { TrackRowSkeleton() }
+            } else if (filteredCollections.isEmpty() && trackQuery.isNotBlank()) {
+                item {
+                    EmptyState(
+                        title = "Ничего не найдено",
+                        message = "В библиотеке нет совпадений по «$trackQuery»",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             } else {
                 item {
                     EmptyState(
                         title = "Пока пусто",
-                        message = "Лайкните трек, чтобы он появился здесь",
+                        message = "Лайкните трек или загрузите свой аудиофайл",
                         action = "Найти музыку",
                         onAction = onSearch,
                         secondaryAction = "Скачано",
@@ -422,6 +568,57 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (showDownloadDialog) {
+        val missingCount = pendingOfflineTracks.size
+        AlertDialog(
+            onDismissRequest = { showDownloadDialog = false },
+            title = {
+                Text(if (missingCount > 0) "Скачать на устройство?" else "Всё на устройстве")
+            },
+            text = {
+                Text(
+                    if (missingCount > 0) {
+                        "В офлайн-очередь будет добавлено треков: $missingCount из ${allTracks.size}" +
+                            if (offlineDownloadedCount > 0) " (уже скачано $offlineDownloadedCount)." else "."
+                    } else {
+                        "Все ${allTracks.size} треков из библиотеки уже сохранены на устройстве."
+                    },
+                )
+            },
+            confirmButton = {
+                if (missingCount > 0) {
+                    TextButton(onClick = {
+                        showDownloadDialog = false
+                        val queued = Downloads.enqueueAll(
+                            context = context,
+                            tracks = pendingOfflineTracks.map { it.toUi(app.api) },
+                        )
+                        scope.launch {
+                            snackbar?.showSnackbar(
+                                if (queued > 0) "Добавлено в загрузки: $queued"
+                                else "Нечего скачивать",
+                            )
+                        }
+                    }) {
+                        Text("Скачать ($missingCount)")
+                    }
+                } else {
+                    TextButton(onClick = {
+                        showDownloadDialog = false
+                        onDownloads()
+                    }) {
+                        Text("К загрузкам")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloadDialog = false }) {
+                    Text("Закрыть")
+                }
+            },
+        )
     }
 
     if (showCreatePlaylist) {
@@ -496,11 +693,11 @@ private fun LibrarySkeleton() {
             Spacer(Modifier.weight(1f))
             ShimmerBox(Modifier.size(40.dp), CircleShape)
         }
-        Spacer(Modifier.size(24.dp))
+        Spacer(Modifier.size(16.dp))
         ShimmerBox(Modifier.width(140.dp).height(22.dp))
         Spacer(Modifier.size(10.dp))
         CardCarouselSkeleton(cardWidth = 140, count = 3)
-        Spacer(Modifier.size(24.dp))
+        Spacer(Modifier.size(20.dp))
         ShimmerBox(Modifier.width(170.dp).height(22.dp))
         Spacer(Modifier.size(10.dp))
         repeat(6) { TrackRowSkeleton() }

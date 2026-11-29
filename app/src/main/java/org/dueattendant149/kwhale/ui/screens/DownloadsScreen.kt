@@ -82,6 +82,14 @@ fun DownloadsScreen(
                 }
             },
             actions = {
+                if (activeDownloads.isNotEmpty()) {
+                    TextButton(onClick = {
+                        Downloads.cancelAllPending(context)
+                        scope.launch { snackbar?.showSnackbar("Очередь загрузки очищена") }
+                    }) {
+                        Text("Очистить очередь")
+                    }
+                }
                 if (items.isNotEmpty()) {
                     IconButton(onClick = { showClearDialog = true }) {
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = "Очистить все загрузки")
