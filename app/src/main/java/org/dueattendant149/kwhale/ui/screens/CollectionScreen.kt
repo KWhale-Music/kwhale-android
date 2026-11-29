@@ -227,7 +227,7 @@ fun CollectionScreen(
                 }.onSuccess { updated ->
                     cover = updated.imageUrl(app.api)
                     app.cache.invalidateCollection(kind, collectionId)
-                    app.cache.invalidateLibrary()
+                    app.cache.invalidateCollections()
                     snackbarHost?.showSnackbar("Обложка обновлена")
                     reload++
                 }.onFailure {
@@ -351,7 +351,7 @@ fun CollectionScreen(
             }.onSuccess {
                 if (kind == "playlist") isFollowed = !saved else isFavorite = !saved
                 app.cache.invalidateCollection(kind, collectionId)
-                app.cache.invalidateLibrary()
+                app.cache.invalidateCollections()
                 snackbarHost?.showSnackbar(
                     if (saved) "Убрано из библиотеки" else "Сохранено в библиотеку",
                 )
@@ -477,7 +477,7 @@ fun CollectionScreen(
                                         }.onSuccess {
                                             tracks = draftTracks
                                             app.cache.invalidateCollection(kind, collectionId)
-                                            app.cache.invalidateLibrary()
+                                            app.cache.invalidateCollections()
                                             editingTracks = false
                                             snackbarHost?.showSnackbar("Порядок сохранён")
                                         }.onFailure {
@@ -540,7 +540,7 @@ fun CollectionScreen(
                                                     .onSuccess {
                                                         cover = null
                                                         app.cache.invalidateCollection(kind, collectionId)
-                                                        app.cache.invalidateLibrary()
+                                                        app.cache.invalidateCollections()
                                                         snackbarHost?.showSnackbar("Обложка удалена")
                                                         reload++
                                                     }
@@ -632,7 +632,7 @@ fun CollectionScreen(
                                             tracks = tracks.filterNot { it.id == track.id }
                                             meta = KwhalePlural.tracks(tracks.size)
                                             app.cache.invalidateCollection(kind, collectionId)
-                                            app.cache.invalidateLibrary()
+                                            app.cache.invalidateCollections()
                                             snackbarHost?.showSnackbar("Трек удалён из плейлиста")
                                         }
                                         .onFailure {
@@ -1060,7 +1060,7 @@ fun CollectionScreen(
                 tracks = (tracks + added).distinctBy { it.id }
                 meta = KwhalePlural.tracks(tracks.size)
                 app.cache.invalidateCollection(kind, collectionId)
-                app.cache.invalidateLibrary()
+                app.cache.invalidateCollections()
                 showAddTracks = false
                 scope.launch {
                     snackbarHost?.showSnackbar("Добавлено треков: ${added.size}")
@@ -1110,7 +1110,7 @@ fun CollectionScreen(
                                 title = trimmed
                                 showRename = false
                                 app.cache.invalidateCollection(kind, collectionId)
-                                app.cache.invalidateLibrary()
+                                app.cache.invalidateCollections()
                                 reload++
                             }.onFailure { err ->
                                 renameError = err.message ?: "Не удалось переименовать плейлист"
@@ -1162,7 +1162,7 @@ fun CollectionScreen(
                                 .onSuccess {
                                     showDelete = false
                                     app.cache.invalidateCollection(kind, collectionId)
-                                    app.cache.invalidateLibrary()
+                                    app.cache.invalidateCollections()
                                     onBack()
                                 }
                                 .onFailure { err ->

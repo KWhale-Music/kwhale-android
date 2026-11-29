@@ -17,6 +17,7 @@ import org.dueattendant149.kwhale.network.model.EventBatch
 import org.dueattendant149.kwhale.network.model.GenresResponse
 import org.dueattendant149.kwhale.network.model.HealthResponse
 import org.dueattendant149.kwhale.network.model.HistoryPage
+import org.dueattendant149.kwhale.network.model.LibraryRevision
 import org.dueattendant149.kwhale.network.model.HomeResponse
 import org.dueattendant149.kwhale.network.model.LikeAllResult
 import org.dueattendant149.kwhale.network.model.LoginRequest
@@ -213,6 +214,9 @@ class KwhaleApi(
 
     suspend fun libraryAlbums(cursor: String? = null, limit: Int? = null): AlbumsPage =
         client.get("/library/albums", AlbumsPage.serializer(), query(cursor, limit))
+
+    suspend fun libraryRevision(): LibraryRevision =
+        client.get("/library/revision", LibraryRevision.serializer())
 
     suspend fun history(cursor: String? = null, limit: Int? = null): HistoryPage =
         client.get("/history", HistoryPage.serializer(), query(cursor, limit))

@@ -864,6 +864,18 @@ paths:
               schema: { $ref: '#/components/schemas/TracksReorderResult' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
+  /library/revision:
+    get:
+      tags: [Library]
+      operationId: libraryRevision
+      summary: Лёгкая ревизия библиотеки (треки и коллекции) для проверки diff без перекачки страниц
+      responses:
+        '200':
+          description: Актуальная ревизия библиотеки пользователя
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LibraryRevision' }
+
   /library/playlists:
     get:
       tags: [Library]
@@ -1606,6 +1618,17 @@ components:
         updated: { type: integer }
         matched: { type: integer }
         total: { type: integer }
+
+    LibraryRevision:
+      type: object
+      required: [revision, tracksRevision, collectionsRevision, totalTracks, playlistCount, albumCount]
+      properties:
+        revision: { type: string }
+        tracksRevision: { type: string }
+        collectionsRevision: { type: string }
+        totalTracks: { type: integer }
+        playlistCount: { type: integer }
+        albumCount: { type: integer }
 
     LikeAllResult:
       type: object

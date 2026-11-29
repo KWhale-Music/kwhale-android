@@ -29,6 +29,16 @@ data class PlaylistReorder(
 )
 
 @Serializable
+data class LibraryRevision(
+    val revision: String,
+    val tracksRevision: String,
+    val collectionsRevision: String,
+    val totalTracks: Int = 0,
+    val playlistCount: Int = 0,
+    val albumCount: Int = 0,
+)
+
+@Serializable
 data class LikeAllResult(
     val requested: Int = 0,
     val liked: Int = 0,

@@ -97,6 +97,7 @@ class KwhaleApp : Application() {
             scope = appScope,
         )
         cache.onLibraryInvalidated = { library.markStale() }
+        cache.onCollectionsInvalidated = { library.markCollectionsStale() }
         player = Media3Player(this, appScope, downloads, events, settings)
         downloadObserver = DownloadObserver(downloads, downloadQueue, appScope)
         reactions = TrackReactionStore(

@@ -123,7 +123,7 @@ fun LibraryAllScreen(
                     ),
                 )
             }.onSuccess { playlist ->
-                app.cache.invalidateLibrary()
+                app.cache.invalidateCollections()
                 showCreate = false
                 newName = ""
                 newDescription = ""

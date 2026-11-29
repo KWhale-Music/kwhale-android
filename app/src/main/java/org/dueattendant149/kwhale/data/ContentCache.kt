@@ -62,6 +62,9 @@ class ContentCache(context: Context) {
     @Volatile
     var onLibraryInvalidated: (() -> Unit)? = null
 
+    @Volatile
+    var onCollectionsInvalidated: (() -> Unit)? = null
+
     fun invalidate(key: String) {
         memory.remove(key)
         file(key).delete()
@@ -71,6 +74,9 @@ class ContentCache(context: Context) {
     fun invalidateLibrary() {
         invalidate(LIBRARY)
         onLibraryInvalidated?.invoke()
+    }
+    fun invalidateCollections() {
+        onCollectionsInvalidated?.invoke()
     }
     fun invalidateProfile() = invalidate(PROFILE)
     fun invalidateSearchBootstrap() = invalidate(SEARCH_BOOTSTRAP)

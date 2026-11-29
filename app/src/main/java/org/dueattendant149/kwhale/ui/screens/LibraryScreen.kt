@@ -505,16 +505,6 @@ fun LibraryScreen(
                     Spacer(Modifier.size(4.dp))
                 }
 
-                if (libState.isSyncing) {
-                    item {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 4.dp),
-                        )
-                    }
-                }
-
                 itemsIndexed(displayedTracks, key = { _, track -> track.id }) { index, track ->
                     TrackRow(
                         track = track,
@@ -567,6 +557,13 @@ fun LibraryScreen(
                     )
                 }
             }
+        }
+        if (libState.isSyncing && !refreshing) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter),
+            )
         }
     }
 
@@ -652,7 +649,7 @@ fun LibraryScreen(
                         scope.launch {
                             runCatching { app.api.createPlaylist(PlaylistCreate(title = name)) }
                                 .onSuccess { created ->
-                                    app.cache.invalidateLibrary()
+                                    app.cache.invalidateCollections()
                                     creatingPlaylist = false
                                     showCreatePlaylist = false
                                     onOpenCollection("playlist", created.id)

@@ -23,6 +23,10 @@ data class LibrarySnapshot(
     val albums: List<Album> = emptyList(),
     val totalTracks: Int = tracks.size,
     val syncedAtMs: Long = 0L,
+    val revision: String? = null,
+    val tracksRevision: String? = null,
+    val collectionsRevision: String? = null,
+    val hasCompleteSync: Boolean = false,
 )
 
 @Serializable
