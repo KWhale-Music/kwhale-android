@@ -15,14 +15,17 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -38,7 +41,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,19 +81,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -102,19 +102,22 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.design.KwhaleCoverPalette
+import org.dueattendant149.kwhale.design.KwhaleMotion
 import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.design.rememberReducedMotionEnabled
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
 import org.dueattendant149.kwhale.player.PlaybackState
 import org.dueattendant149.kwhale.player.RepeatMode as PlayerRepeatMode
 import org.dueattendant149.kwhale.ui.components.CoverArt
+import org.dueattendant149.kwhale.ui.components.queuePagerFlingBehavior
+import org.dueattendant149.kwhale.ui.components.rememberSyncedQueuePagerState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -180,14 +183,25 @@ fun PlayerScreen(
         }
     }
 
-    val likedScale by animateFloatAsState(
-        targetValue = if (liked) 1.15f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "playerLikeScale",
-    )
+    val likedAnim = remember { Animatable(1f) }
+    var prevLikedTrack by remember { mutableStateOf(track.id to liked) }
+    LaunchedEffect(track.id, liked) {
+        val (prevId, prevLiked) = prevLikedTrack
+        prevLikedTrack = track.id to liked
+        if (prevId == track.id && !prevLiked && liked && !reducedMotion) {
+            likedAnim.snapTo(1f)
+            likedAnim.animateTo(
+                1.22f,
+                spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+            )
+            likedAnim.animateTo(
+                1f,
+                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+            )
+        } else {
+            likedAnim.snapTo(1f)
+        }
+    }
 
     fun showPlayerMsg(message: String) {
         scope.launch {
@@ -243,70 +257,32 @@ fun PlayerScreen(
     }
 
     @Composable
-    fun PlayerArtworkCard(modifier: Modifier = Modifier) {
+    fun PlayerArtworkCard(
+        modifier: Modifier = Modifier,
+        horizontalPadding: Dp = 0.dp,
+    ) {
         val shape = RoundedCornerShape(20.dp)
         val swipeEnabled = app.settings.artworkSwipeEnabled
-        val queue = remember(state.queue, track.id) {
-            if (state.queue.isNotEmpty()) state.queue else listOf(track)
-        }
+        val queue = remember(state.queue) { state.queue }.ifEmpty { listOf(track) }
         val activeIndex = state.index.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-        val pagerState = rememberPagerState(
-            initialPage = activeIndex,
-            pageCount = { queue.size },
+        val pagerState = rememberSyncedQueuePagerState(
+            queueSize = queue.size,
+            activeIndex = activeIndex,
+            reducedMotion = reducedMotion,
+            onSelectPage = app.player::jumpTo,
         )
-        var lastDispatchedPage by remember { mutableIntStateOf(-1) }
-
-        // Keep pager aligned with external index changes (Next/Prev/Auto/Queue),
-        // skipping redundant jump-backs right after our own swipe settled.
-        LaunchedEffect(activeIndex, queue.size) {
-            if (activeIndex == lastDispatchedPage) {
-                lastDispatchedPage = -1
-                return@LaunchedEffect
-            }
-            lastDispatchedPage = -1
-            if (pagerState.currentPage != activeIndex && !pagerState.isScrollInProgress) {
-                if (reducedMotion || abs(activeIndex - pagerState.currentPage) > 2) {
-                    pagerState.scrollToPage(activeIndex)
-                } else {
-                    pagerState.animateScrollToPage(
-                        page = activeIndex,
-                        animationSpec = spring(
-                            dampingRatio = 0.85f,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    )
-                }
-            }
-        }
-
-        // Dispatch track switch only when a user drag settles onto another page.
-        LaunchedEffect(pagerState, queue.size) {
-            snapshotFlow { pagerState.settledPage }
-                .distinctUntilChanged()
-                .collect { settled ->
-                    val target = settled.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-                    if (target != activeIndex) {
-                        lastDispatchedPage = target
-                        app.player.jumpTo(target)
-                    }
-                }
-        }
 
         Box(modifier = modifier) {
             HorizontalPager(
                 state = pagerState,
+                flingBehavior = queuePagerFlingBehavior(pagerState),
                 userScrollEnabled = swipeEnabled && queue.size > 1,
                 beyondViewportPageCount = 1,
-                pageSpacing = 16.dp,
+                contentPadding = PaddingValues(horizontal = horizontalPadding),
+                pageSpacing = 14.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) { page ->
                 val pageTrack = queue.getOrNull(page) ?: track
-                val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                    .coerceIn(-1f, 1f)
-                val absOffset = abs(pageOffset)
-                val scale = if (reducedMotion) 1f else 1f - 0.08f * absOffset
-                val alpha = 1f - 0.25f * absOffset
-
                 CoverArt(
                     imageUrl = pageTrack.coverUrl,
                     contentDescription = "Обложка: ${pageTrack.title}",
@@ -314,14 +290,19 @@ fun PlayerScreen(
                         .fillMaxWidth()
                         .aspectRatio(1f)
                         .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            this.alpha = alpha
-                        }
-                        .then(
-                            if (isLight) Modifier.shadow(16.dp, shape)
-                            else Modifier,
-                        ),
+                            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                .coerceIn(-1f, 1f)
+                            val dist = abs(pageOffset)
+                            val s = if (reducedMotion) 1f else 1f - 0.045f * dist
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - 0.16f * dist
+                            if (isLight) {
+                                shadowElevation = 16.dp.toPx() * (1f - 0.5f * dist)
+                                this.shape = shape
+                                clip = true
+                            }
+                        },
                     shape = shape,
                     iconSize = 64,
                     seed = pageTrack.title,
@@ -333,19 +314,31 @@ fun PlayerScreen(
     @Composable
     fun ColumnScope.PlayerControlsSection(isTwoPane: Boolean) {
         // ── title / actions ──────────────────────────────────────────────
-        AnimatedContent(
-            targetState = track.title,
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
-            label = "title",
-        ) { title ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val canOpenCollection = !track.albumRemoteId.isNullOrBlank() || !track.artistRemoteId.isNullOrBlank()
-                Column(Modifier.weight(1f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AnimatedContent(
+                targetState = track,
+                contentKey = { it.id },
+                transitionSpec = {
+                    if (reducedMotion) {
+                        fadeIn(tween(100)) togetherWith fadeOut(tween(80))
+                    } else {
+                        fadeIn(
+                            tween(180, easing = KwhaleMotion.emphasizedDecelerate),
+                        ) togetherWith fadeOut(
+                            tween(110, easing = KwhaleMotion.emphasizedAccelerate),
+                        )
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                label = "trackMeta",
+            ) { shown ->
+                val canOpenCollection = !shown.albumRemoteId.isNullOrBlank() || !shown.artistRemoteId.isNullOrBlank()
+                Column(Modifier.fillMaxWidth()) {
                     Text(
-                        text = title,
+                        text = shown.title,
                         style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Medium,
                         color = content,
@@ -355,79 +348,80 @@ fun PlayerScreen(
                             enabled = canOpenCollection,
                             onClickLabel = "Открыть альбом",
                         ) {
-                            val albumId = track.albumRemoteId
+                            val albumId = shown.albumRemoteId
                             if (!albumId.isNullOrBlank()) onOpenAlbum(albumId)
-                            else track.artistRemoteId?.let(onOpenArtist)
+                            else shown.artistRemoteId?.let(onOpenArtist)
                         },
                     )
                     Text(
-                        text = track.artist,
+                        text = shown.artist,
                         style = MaterialTheme.typography.bodyLarge,
                         color = secondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable(
-                            enabled = !track.artistRemoteId.isNullOrBlank(),
+                            enabled = !shown.artistRemoteId.isNullOrBlank(),
                             onClickLabel = "Открыть исполнителя",
                         ) {
-                            track.artistRemoteId?.let(onOpenArtist)
+                            shown.artistRemoteId?.let(onOpenArtist)
                         },
                     )
                 }
+            }
 
-                IconButton(
-                    onClick = {
-                        app.reactions.toggleDislike(
+            IconButton(
+                onClick = {
+                    app.reactions.toggleDislike(
+                        track = track,
+                        surface = "player",
+                        onChanged = { nowDisliked ->
+                            if (nowDisliked && app.settings.skipOnDislike) app.player.next()
+                        },
+                        onError = ::showPlayerMsg,
+                    )
+                },
+                modifier = Modifier.semantics {
+                    stateDescription = if (disliked) "Скрыто" else "Не скрыто"
+                },
+            ) {
+                Icon(
+                    Icons.Outlined.ThumbDown,
+                    contentDescription = "Скрыть из рекомендаций",
+                    tint = if (disliked) accent else secondary,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        stateDescription = if (liked) "В моей музыке" else "Не в моей музыке"
+                    }
+                    .clickable(
+                        onClickLabel = if (liked) "Убрать из моей музыки" else "В мою музыку",
+                    ) {
+                        app.reactions.toggleLike(
                             track = track,
                             surface = "player",
-                            onChanged = { nowDisliked ->
-                                if (nowDisliked && app.settings.skipOnDislike) app.player.next()
-                            },
                             onError = ::showPlayerMsg,
                         )
                     },
-                    modifier = Modifier.semantics {
-                        stateDescription = if (disliked) "Скрыто" else "Не скрыто"
-                    },
-                ) {
-                    Icon(
-                        Icons.Outlined.ThumbDown,
-                        contentDescription = "Скрыть из рекомендаций",
-                        tint = if (disliked) accent else secondary,
-                    )
-                }
-
-                Box(
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (liked) "Убрать из моей музыки" else "В мою музыку",
+                    tint = if (liked) accent else secondary,
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Button
-                            stateDescription = if (liked) "В моей музыке" else "Не в моей музыке"
-                        }
-                        .clickable(
-                            onClickLabel = if (liked) "Убрать из моей музыки" else "В мою музыку",
-                        ) {
-                            app.reactions.toggleLike(
-                                track = track,
-                                surface = "player",
-                                onError = ::showPlayerMsg,
-                            )
+                        .size(26.dp)
+                        .graphicsLayer {
+                            val s = likedAnim.value
+                            scaleX = s
+                            scaleY = s
                         },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = if (liked) "Убрать из моей музыки" else "В мою музыку",
-                        tint = if (liked) accent else secondary,
-                        modifier = Modifier
-                            .size(26.dp)
-                            .graphicsLayer {
-                                scaleX = likedScale
-                                scaleY = likedScale
-                            },
-                    )
-                }
+                )
             }
         }
 
@@ -548,9 +542,23 @@ fun PlayerScreen(
                     modifier = Modifier.size(36.dp),
                 )
             }
+            val playInteraction = remember { MutableInteractionSource() }
+            val playPressed by playInteraction.collectIsPressedAsState()
+            val playScale by animateFloatAsState(
+                targetValue = if (playPressed && !reducedMotion) 0.93f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                label = "playPressScale",
+            )
             Box(
                 modifier = Modifier
                     .size(72.dp)
+                    .graphicsLayer {
+                        scaleX = playScale
+                        scaleY = playScale
+                    }
                     .clip(CircleShape)
                     .background(if (isLight) content.copy(alpha = 0.12f) else Color.White)
                     .semantics(mergeDescendants = true) {
@@ -562,6 +570,8 @@ fun PlayerScreen(
                         }
                     }
                     .clickable(
+                        interactionSource = playInteraction,
+                        indication = LocalIndication.current,
                         onClickLabel = if (state.isPlaying) "Пауза" else "Играть",
                         onClick = app.player::toggle,
                     ),
@@ -755,9 +765,14 @@ fun PlayerScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
+        val bgKey = track.coverUrl ?: track.title
         AnimatedContent(
-            targetState = Triple(track.remoteId ?: track.id.toString(), track.coverUrl, track.title),
-            transitionSpec = { fadeIn(tween(320)) togetherWith fadeOut(tween(180)) },
+            targetState = Triple(bgKey, track.coverUrl, track.title),
+            contentKey = { it.first },
+            transitionSpec = {
+                fadeIn(tween(240, easing = KwhaleMotion.emphasizedDecelerate)) togetherWith
+                    fadeOut(tween(160, easing = KwhaleMotion.emphasizedAccelerate))
+            },
             label = "playerBackground",
             modifier = Modifier.fillMaxSize(),
         ) { (_, coverUrl, title) ->
@@ -807,7 +822,11 @@ fun PlayerScreen(
                     }
                 }
             } else {
-                val maxArtworkWidth = (boxMaxHeight * 0.46f).coerceAtLeast(180.dp)
+                val maxArtworkWidth = (boxMaxHeight * 0.46f)
+                    .coerceAtLeast(180.dp)
+                    .coerceAtMost((boxMaxWidth - KwhaleSpacing.gutter * 2).coerceAtLeast(180.dp))
+                val artworkHorizontalInset = ((boxMaxWidth - maxArtworkWidth) / 2f)
+                    .coerceAtLeast(KwhaleSpacing.gutter)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -816,17 +835,26 @@ fun PlayerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = boxMaxHeight)
-                            .padding(horizontal = KwhaleSpacing.gutter),
+                            .heightIn(min = boxMaxHeight),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        PlayerHeader()
+                        Box(Modifier.padding(horizontal = KwhaleSpacing.gutter)) {
+                            PlayerHeader()
+                        }
                         Spacer(Modifier.height(KwhaleSpacing.sm))
                         PlayerArtworkCard(
-                            modifier = Modifier.widthIn(max = maxArtworkWidth),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalPadding = artworkHorizontalInset,
                         )
                         Spacer(Modifier.height(KwhaleSpacing.lg))
-                        PlayerControlsSection(isTwoPane = false)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = KwhaleSpacing.gutter),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            PlayerControlsSection(isTwoPane = false)
+                        }
                     }
                 }
             }
@@ -880,7 +908,7 @@ private fun EqualizerIndicator(
         verticalAlignment = Alignment.Bottom,
     ) {
         repeat(bars) { index ->
-            val fraction by transition.animateFloat(
+            val barFraction = transition.animateFloat(
                 initialValue = 0.30f,
                 targetValue = 1f,
                 animationSpec = infiniteRepeatable(
@@ -895,7 +923,11 @@ private fun EqualizerIndicator(
             Box(
                 Modifier
                     .width(2.5.dp)
-                    .height((12f * fraction).dp)
+                    .height(12.dp)
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        scaleY = barFraction.value
+                    }
                     .background(color, RoundedCornerShape(2.dp)),
             )
         }

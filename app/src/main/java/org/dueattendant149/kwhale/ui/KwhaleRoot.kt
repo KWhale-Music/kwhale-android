@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
@@ -14,20 +13,19 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -87,18 +86,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
-import kotlin.math.sign
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -127,6 +122,8 @@ import org.dueattendant149.kwhale.ui.components.ErrorState
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 import org.dueattendant149.kwhale.ui.components.artistLine
 import org.dueattendant149.kwhale.ui.components.imageUrl
+import org.dueattendant149.kwhale.ui.components.queuePagerFlingBehavior
+import org.dueattendant149.kwhale.ui.components.rememberSyncedQueuePagerState
 import org.dueattendant149.kwhale.ui.screens.AppearanceScreen
 import org.dueattendant149.kwhale.ui.screens.ArtistAllScreen
 import org.dueattendant149.kwhale.ui.screens.CollectionScreen
@@ -394,26 +391,16 @@ fun KwhaleRoot(
                         entry?.destination?.route?.let { it in tabRoutes } == true
 
                     val calmEnter = fadeIn(
-                        tween(KwhaleMotion.durationStd, easing = KwhaleMotion.emphasizedDecelerate),
+                        tween(180, easing = KwhaleMotion.emphasizedDecelerate),
                     )
                     val quickExit = fadeOut(
-                        tween(KwhaleMotion.durationFast, easing = KwhaleMotion.emphasizedAccelerate),
+                        tween(100, easing = KwhaleMotion.emphasizedAccelerate),
                     )
-                    // Tab → tab is a true fade-through: the outgoing screen fades
-                    // out completely (180 ms) BEFORE the incoming one starts
-                    // (delayed 180 ms), so the two are never semi-visible at the
-                    // same time — the old parallel fades were the «растворение».
+                    // Snappy, overlapping crossfade without an empty gap or zoom snap.
                     val fadeThroughEnter = fadeIn(
                         tween(
-                            KwhaleMotion.durationStd,
-                            delayMillis = KwhaleMotion.durationFast,
-                            easing = KwhaleMotion.emphasizedDecelerate,
-                        ),
-                    ) + scaleIn(
-                        initialScale = 1.02f,
-                        animationSpec = tween(
-                            KwhaleMotion.durationStd,
-                            delayMillis = KwhaleMotion.durationFast,
+                            160,
+                            delayMillis = 40,
                             easing = KwhaleMotion.emphasizedDecelerate,
                         ),
                     )
@@ -422,10 +409,10 @@ fun KwhaleRoot(
                     } else {
                         slideInHorizontally(
                             animationSpec = tween(
-                                KwhaleMotion.durationEmphasized,
+                                KwhaleMotion.durationStd,
                                 easing = KwhaleMotion.emphasizedDecelerate,
                             ),
-                            initialOffsetX = { it / 10 },
+                            initialOffsetX = { it / 12 },
                         ) + calmEnter
                     }
                     val pushExit = if (reducedMotion) {
@@ -436,7 +423,7 @@ fun KwhaleRoot(
                                 KwhaleMotion.durationFast,
                                 easing = KwhaleMotion.emphasizedAccelerate,
                             ),
-                            targetOffsetX = { it / 14 },
+                            targetOffsetX = { -it / 16 },
                         ) + quickExit
                     }
                     val popEnter = if (reducedMotion) {
@@ -447,7 +434,7 @@ fun KwhaleRoot(
                                 KwhaleMotion.durationStd,
                                 easing = KwhaleMotion.emphasizedDecelerate,
                             ),
-                            initialOffsetX = { -it / 10 },
+                            initialOffsetX = { -it / 12 },
                         ) + calmEnter
                     }
                     val popExit = if (reducedMotion) {
@@ -458,7 +445,7 @@ fun KwhaleRoot(
                                 KwhaleMotion.durationFast,
                                 easing = KwhaleMotion.emphasizedAccelerate,
                             ),
-                            targetOffsetX = { it / 10 },
+                            targetOffsetX = { it / 12 },
                         ) + quickExit
                     }
 
@@ -616,16 +603,16 @@ fun KwhaleRoot(
                 MiniPlayer(
                     visible = miniVisible,
                     track = miniTrack,
+                    queue = playerState.queue,
+                    activeIndex = playerState.index,
                     isPlaying = playerState.isPlaying,
                     isBuffering = playerState.isBuffering,
                     progress = playerState.progress,
-                    canSkipPrev = playerState.queue.size > 1,
-                    canSkipNext = playerState.queue.size > 1,
                     reducedMotion = reducedMotion,
                     onOpen = { showPlayer = true },
                     onToggle = app.player::toggle,
                     onNext = app.player::next,
-                    onPrevious = app.player::previous,
+                    onJumpTo = app.player::jumpTo,
                 )
             }
         }
@@ -824,24 +811,26 @@ fun KwhaleRoot(
 private fun MiniPlayer(
     visible: MutableTransitionState<Boolean>,
     track: UiTrack?,
+    queue: List<UiTrack>,
+    activeIndex: Int,
     isPlaying: Boolean,
     isBuffering: Boolean,
     progress: Float,
-    canSkipPrev: Boolean,
-    canSkipNext: Boolean,
     reducedMotion: Boolean,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
     onNext: () -> Unit,
-    onPrevious: () -> Unit,
+    onJumpTo: (Int) -> Unit,
 ) {
     val displayTrack = track ?: return
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val dragOffset = remember { Animatable(0f) }
-    val thresholdPx = with(density) { 56.dp.toPx() }
-    val maxTravelPx = with(density) { 112.dp.toPx() }
-    val flingVelocityPx = with(density) { 750.dp.toPx() }
+    val safeQueue = remember(queue) { queue }.ifEmpty { listOf(displayTrack) }
+    val safeActive = activeIndex.coerceIn(0, (safeQueue.size - 1).coerceAtLeast(0))
+    val pagerState = rememberSyncedQueuePagerState(
+        queueSize = safeQueue.size,
+        activeIndex = safeActive,
+        reducedMotion = reducedMotion,
+        onSelectPage = onJumpTo,
+    )
 
     // The player emits progress once per second; animate between ticks so the
     // hairline does not visibly jump.
@@ -859,15 +848,18 @@ private fun MiniPlayer(
             slideInVertically(
                 initialOffsetY = { it },
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    dampingRatio = Spring.DampingRatioNoBouncy,
                     stiffness = Spring.StiffnessMediumLow,
                 ),
-            ) + fadeIn()
+            ) + fadeIn(tween(180))
         },
         exit = if (reducedMotion) {
             fadeOut()
         } else {
-            slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(180, easing = KwhaleMotion.emphasizedAccelerate),
+            ) + fadeOut(tween(140))
         },
     ) {
         val pillShape = RoundedCornerShape(28.dp)
@@ -879,56 +871,7 @@ private fun MiniPlayer(
                 .clip(pillShape)
                 .semantics {
                     contentDescription = "Открыть плеер: ${displayTrack.title}, ${displayTrack.artist}"
-                }
-                .pointerInput(displayTrack.id, canSkipPrev, canSkipNext) {
-                    var totalDrag = 0f
-                    val velocityTracker = VelocityTracker()
-                    fun resist(drag: Float): Float {
-                        val canDir = (drag > 0f && canSkipPrev) || (drag < 0f && canSkipNext)
-                        if (!canDir) return drag * 0.22f
-                        val excess = abs(drag) - maxTravelPx
-                        return if (excess <= 0f) drag else sign(drag) * (maxTravelPx + excess * 0.25f)
-                    }
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            totalDrag = 0f
-                            velocityTracker.resetTracking()
-                        },
-                        onDragCancel = {
-                            totalDrag = 0f
-                            scope.launch {
-                                dragOffset.animateTo(
-                                    0f,
-                                    spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
-                                )
-                            }
-                        },
-                        onDragEnd = {
-                            val delta = totalDrag
-                            val velocity = velocityTracker.calculateVelocity().x
-                            totalDrag = 0f
-                            when {
-                                canSkipNext && (delta < -thresholdPx || velocity < -flingVelocityPx) -> onNext()
-                                canSkipPrev && (delta > thresholdPx || velocity > flingVelocityPx) -> onPrevious()
-                            }
-                            scope.launch {
-                                dragOffset.animateTo(
-                                    0f,
-                                    spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
-                                    initialVelocity = velocity,
-                                )
-                            }
-                        },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        totalDrag = resist(totalDrag + dragAmount)
-                        if (!reducedMotion) {
-                            scope.launch { dragOffset.snapTo(totalDrag) }
-                        }
-                    }
-                }
-                .clickable(onClickLabel = "Открыть плеер", onClick = onOpen),
+                },
             shape = pillShape,
             // Floating over content, not in a bottom bar. Keep the capsule in
             // the theme's surface family: a border + shadow separates it from
@@ -941,13 +884,7 @@ private fun MiniPlayer(
             ),
             shadowElevation = 8.dp,
         ) {
-            Column(
-                modifier = Modifier.graphicsLayer {
-                    val tx = if (reducedMotion) 0f else dragOffset.value
-                    translationX = tx
-                    alpha = 1f - 0.35f * (abs(tx) / maxTravelPx).coerceIn(0f, 1f)
-                },
-            ) {
+            Column {
                 if (isBuffering) {
                     LinearProgressIndicator(
                         modifier = Modifier
@@ -968,68 +905,71 @@ private fun MiniPlayer(
                 }
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .height(60.dp)
+                        .padding(end = KwhaleSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // content below is unchanged except spacing tokens
-                    MiniPlayerContent(
-                        track = displayTrack,
-                        isPlaying = isPlaying,
-                        onToggle = onToggle,
-                        onNext = onNext,
-                    )
+                    HorizontalPager(
+                        state = pagerState,
+                        flingBehavior = queuePagerFlingBehavior(pagerState),
+                        userScrollEnabled = safeQueue.size > 1,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    ) { page ->
+                        val pageTrack = safeQueue.getOrNull(page) ?: displayTrack
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(onClickLabel = "Открыть плеер", onClick = onOpen)
+                                .padding(horizontal = KwhaleSpacing.xs)
+                                .graphicsLayer {
+                                    val dist = abs(
+                                        (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction,
+                                    ).coerceIn(0f, 1f)
+                                    alpha = 1f - 0.3f * dist
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CoverArt(
+                                imageUrl = pageTrack.coverUrl,
+                                modifier = Modifier.size(46.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                iconSize = 18,
+                                seed = pageTrack.title,
+                            )
+                            Spacer(Modifier.width(KwhaleSpacing.sm))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = pageTrack.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = pageTrack.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = onToggle) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Пауза" else "Играть",
+                        )
+                    }
+                    IconButton(onClick = onNext) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий")
+                    }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MiniPlayerContent(
-    track: UiTrack,
-    isPlaying: Boolean,
-    onToggle: () -> Unit,
-    onNext: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(60.dp)
-            .padding(horizontal = KwhaleSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CoverArt(
-            imageUrl = track.coverUrl,
-            modifier = Modifier.size(46.dp),
-            shape = RoundedCornerShape(10.dp),
-            iconSize = 18,
-            seed = track.title,
-        )
-        Spacer(Modifier.width(KwhaleSpacing.sm))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = track.artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        IconButton(onClick = onToggle) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (isPlaying) "Пауза" else "Играть",
-            )
-        }
-        IconButton(onClick = onNext) {
-            Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий")
         }
     }
 }
