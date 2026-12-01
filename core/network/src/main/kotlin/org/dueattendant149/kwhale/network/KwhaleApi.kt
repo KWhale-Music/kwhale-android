@@ -26,6 +26,7 @@ import org.dueattendant149.kwhale.network.model.Lyrics
 import org.dueattendant149.kwhale.network.model.Mix
 import org.dueattendant149.kwhale.network.model.MixesPage
 import org.dueattendant149.kwhale.network.model.Onboarding
+import org.dueattendant149.kwhale.network.model.PasswordChangeRequest
 import org.dueattendant149.kwhale.network.model.PromptMixRequest
 import org.dueattendant149.kwhale.network.model.Playlist
 import org.dueattendant149.kwhale.network.model.PlaylistCreate
@@ -110,9 +111,17 @@ class KwhaleApi(
 
     suspend fun me(): User = client.get("/me", User.serializer())
 
-    suspend fun updateMe(displayName: String): User {
-        val body = json.encodeToString(UserUpdate.serializer(), UserUpdate(displayName))
+    suspend fun updateMe(displayName: String? = null, email: String? = null): User {
+        val body = json.encodeToString(UserUpdate.serializer(), UserUpdate(displayName, email))
         return client.patch("/me", body, User.serializer())
+    }
+
+    suspend fun changePassword(newPassword: String) {
+        val body = json.encodeToString(
+            PasswordChangeRequest.serializer(),
+            PasswordChangeRequest(newPassword),
+        )
+        client.putUnit("/me/password", body)
     }
 
     // ---- home / search ----------------------------------------------------

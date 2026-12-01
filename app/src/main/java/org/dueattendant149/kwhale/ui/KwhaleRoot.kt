@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
@@ -20,6 +21,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -82,14 +84,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.sign
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -610,10 +619,13 @@ fun KwhaleRoot(
                     isPlaying = playerState.isPlaying,
                     isBuffering = playerState.isBuffering,
                     progress = playerState.progress,
+                    canSkipPrev = playerState.queue.size > 1,
+                    canSkipNext = playerState.queue.size > 1,
                     reducedMotion = reducedMotion,
                     onOpen = { showPlayer = true },
                     onToggle = app.player::toggle,
                     onNext = app.player::next,
+                    onPrevious = app.player::previous,
                 )
             }
         }
@@ -815,12 +827,21 @@ private fun MiniPlayer(
     isPlaying: Boolean,
     isBuffering: Boolean,
     progress: Float,
+    canSkipPrev: Boolean,
+    canSkipNext: Boolean,
     reducedMotion: Boolean,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
     onNext: () -> Unit,
+    onPrevious: () -> Unit,
 ) {
     val displayTrack = track ?: return
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val dragOffset = remember { Animatable(0f) }
+    val thresholdPx = with(density) { 56.dp.toPx() }
+    val maxTravelPx = with(density) { 112.dp.toPx() }
+    val flingVelocityPx = with(density) { 750.dp.toPx() }
 
     // The player emits progress once per second; animate between ticks so the
     // hairline does not visibly jump.
@@ -849,16 +870,66 @@ private fun MiniPlayer(
             slideOutVertically(targetOffsetY = { it }) + fadeOut()
         },
     ) {
+        val pillShape = RoundedCornerShape(28.dp)
         Surface(
             modifier = Modifier
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .padding(horizontal = KwhaleSpacing.xs, vertical = KwhaleSpacing.xxs)
+                .clip(pillShape)
                 .semantics {
                     contentDescription = "Открыть плеер: ${displayTrack.title}, ${displayTrack.artist}"
                 }
+                .pointerInput(displayTrack.id, canSkipPrev, canSkipNext) {
+                    var totalDrag = 0f
+                    val velocityTracker = VelocityTracker()
+                    fun resist(drag: Float): Float {
+                        val canDir = (drag > 0f && canSkipPrev) || (drag < 0f && canSkipNext)
+                        if (!canDir) return drag * 0.22f
+                        val excess = abs(drag) - maxTravelPx
+                        return if (excess <= 0f) drag else sign(drag) * (maxTravelPx + excess * 0.25f)
+                    }
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            totalDrag = 0f
+                            velocityTracker.resetTracking()
+                        },
+                        onDragCancel = {
+                            totalDrag = 0f
+                            scope.launch {
+                                dragOffset.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                                )
+                            }
+                        },
+                        onDragEnd = {
+                            val delta = totalDrag
+                            val velocity = velocityTracker.calculateVelocity().x
+                            totalDrag = 0f
+                            when {
+                                canSkipNext && (delta < -thresholdPx || velocity < -flingVelocityPx) -> onNext()
+                                canSkipPrev && (delta > thresholdPx || velocity > flingVelocityPx) -> onPrevious()
+                            }
+                            scope.launch {
+                                dragOffset.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                                    initialVelocity = velocity,
+                                )
+                            }
+                        },
+                    ) { change, dragAmount ->
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        totalDrag = resist(totalDrag + dragAmount)
+                        if (!reducedMotion) {
+                            scope.launch { dragOffset.snapTo(totalDrag) }
+                        }
+                    }
+                }
                 .clickable(onClickLabel = "Открыть плеер", onClick = onOpen),
-            shape = RoundedCornerShape(28.dp),
+            shape = pillShape,
             // Floating over content, not in a bottom bar. Keep the capsule in
             // the theme's surface family: a border + shadow separates it from
             // the page without the stark inverseSurface (white) contrast.
@@ -870,7 +941,13 @@ private fun MiniPlayer(
             ),
             shadowElevation = 8.dp,
         ) {
-            Column {
+            Column(
+                modifier = Modifier.graphicsLayer {
+                    val tx = if (reducedMotion) 0f else dragOffset.value
+                    translationX = tx
+                    alpha = 1f - 0.35f * (abs(tx) / maxTravelPx).coerceIn(0f, 1f)
+                },
+            ) {
                 if (isBuffering) {
                     LinearProgressIndicator(
                         modifier = Modifier

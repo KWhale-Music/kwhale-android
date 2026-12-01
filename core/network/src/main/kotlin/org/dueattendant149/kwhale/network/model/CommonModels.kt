@@ -61,7 +61,13 @@ data class User(
 
 @Serializable
 data class UserUpdate(
-    val displayName: String,
+    val displayName: String? = null,
+    val email: String? = null,
+)
+
+@Serializable
+data class PasswordChangeRequest(
+    val newPassword: String,
 )
 
 @Serializable

@@ -86,6 +86,13 @@ class ContentCache(context: Context) {
 
     fun invalidateArtist(id: String) = invalidate(artist(id))
 
+    fun clearAll() {
+        memory.clear()
+        dir.listFiles()?.forEach { it.delete() }
+        onLibraryInvalidated?.invoke()
+        onCollectionsInvalidated?.invoke()
+    }
+
     private fun file(key: String) = File(dir, "$key.json")
 
     companion object {

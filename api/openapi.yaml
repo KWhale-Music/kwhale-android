@@ -140,6 +140,22 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /me/password:
+    put:
+      tags: [Me]
+      operationId: changeMyPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordChangeRequest' }
+      responses:
+        '204': { description: Пароль обновлён }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
 
   /home:
     get:
@@ -1367,6 +1383,13 @@ components:
       type: object
       properties:
         displayName: { type: string, minLength: 1, maxLength: 80 }
+        email: { type: string, format: email, maxLength: 320 }
+
+    PasswordChangeRequest:
+      type: object
+      required: [newPassword]
+      properties:
+        newPassword: { type: string, minLength: 8, maxLength: 128 }
 
     UserRef:
       type: object

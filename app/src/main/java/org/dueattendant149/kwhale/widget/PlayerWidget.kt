@@ -2,6 +2,7 @@ package org.dueattendant149.kwhale.widget
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
@@ -17,6 +18,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.toBitmap
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
@@ -26,6 +30,7 @@ import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
@@ -33,8 +38,10 @@ import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.updateAll
+import androidx.glance.appwidget.state.getAppWidgetState
+import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.background
+import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -48,6 +55,8 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.state.GlanceStateDefinition
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -61,14 +70,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.MainActivity
 import org.dueattendant149.kwhale.R
+import org.dueattendant149.kwhale.design.ThemeMode
+import org.dueattendant149.kwhale.player.WidgetControlAction
 
 /**
- * Home-screen player widget inspired by VK X's atmospheric cover-tinted layout:
- * squircle artwork on the left, dynamic radial gradient extracted from the current
- * cover, crisp white track title, pastel cover-tinted artist subtitle, queue shortcut,
- * and generous transport controls.
+ * Home-screen player widget with reactive Glance state, cover-tinted radial
+ * backdrop, native single-line ellipsizing, and cold-start queue restore.
  */
 class PlayerWidget : GlanceAppWidget() {
+
+    override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
         setOf(
@@ -79,26 +90,28 @@ class PlayerWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val app = context.applicationContext as KwhaleApp
-        val snapshot = PlayerSnapshotStore(context).load()
-        val liveState = app.player.state.value
-        val live = liveState.current
-        val useLive = live != null && (snapshot == null || snapshot.trackId != live.id)
+        val resolved = resolveWidgetDisplayState(context, id)
+        val assets = loadWidgetVisuals(context, resolved.coverUrl, resolved.darkTheme)
 
-        val title = if (useLive) live!!.title else snapshot?.title ?: "KWhale"
-        val artist = if (useLive) live!!.artist else snapshot?.artist ?: "Нет активного трека"
-        val coverUrl = if (useLive) live!!.coverUrl else snapshot?.coverUrl
-        val isPlaying = if (useLive) liveState.isPlaying else snapshot?.isPlaying ?: liveState.isPlaying
-
-        val assets = loadWidgetVisuals(context, coverUrl)
         val rootAction = actionStartActivity(
             Intent(context, MainActivity::class.java).apply {
                 putExtra(MainActivity.EXTRA_OPEN_PLAYER, true)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             },
         )
+        val queueAction = actionStartActivity(
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_OPEN_QUEUE, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
+        )
 
         provideContent {
+            val prefs = currentState<Preferences>()
+            val title = prefs[KEY_TITLE] ?: resolved.title
+            val artist = prefs[KEY_ARTIST] ?: resolved.artist
+            val isPlaying = prefs[KEY_PLAYING] ?: resolved.isPlaying
+
             val widgetSize = LocalSize.current
             val compact = widgetSize.width < 230.dp || widgetSize.height < 96.dp
             val wide = widgetSize.width >= 300.dp
@@ -108,17 +121,12 @@ class PlayerWidget : GlanceAppWidget() {
                 else -> 86.dp
             }
             val outerPad = if (compact) 9.dp else 11.dp
-            val maxTitleChars = when {
-                wide -> 38
-                compact -> 24
-                else -> 30
-            }
 
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
                     .cornerRadius(26.dp)
-                    .background(Color(0xFF141218))
+                    .background(assets.surfaceFallback)
                     .clickable(rootAction),
             ) {
                 Image(
@@ -146,7 +154,7 @@ class PlayerWidget : GlanceAppWidget() {
                             modifier = GlanceModifier
                                 .size(coverSize)
                                 .cornerRadius(if (compact) 14.dp else 18.dp)
-                                .background(Color(0xFF231E33)),
+                                .background(assets.placeholderBg),
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
@@ -176,17 +184,17 @@ class PlayerWidget : GlanceAppWidget() {
                                     .padding(top = if (compact) 0.dp else 2.dp),
                             ) {
                                 Text(
-                                    text = ellipsize(title, maxTitleChars),
+                                    text = title,
                                     maxLines = 1,
                                     style = TextStyle(
-                                        color = ColorProvider(Color(0xFFF8F9FB)),
+                                        color = ColorProvider(assets.titleColor),
                                         fontSize = if (compact) 15.sp else 17.sp,
                                         fontWeight = FontWeight.Bold,
                                     ),
                                 )
                                 Spacer(GlanceModifier.height(if (compact) 1.dp else 2.dp))
                                 Text(
-                                    text = ellipsize(artist, maxTitleChars),
+                                    text = artist,
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = ColorProvider(assets.artistColor),
@@ -200,13 +208,13 @@ class PlayerWidget : GlanceAppWidget() {
                                 modifier = GlanceModifier
                                     .size(if (compact) 28.dp else 32.dp)
                                     .cornerRadius(16.dp)
-                                    .clickable(actionRunCallback<OpenQueueAction>()),
+                                    .clickable(queueAction),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Image(
                                     provider = ImageProvider(R.drawable.ic_queue_music),
                                     contentDescription = "Очередь",
-                                    colorFilter = ColorFilter.tint(ColorProvider(Color(0xF0FFFFFF))),
+                                    colorFilter = ColorFilter.tint(ColorProvider(assets.controlTint)),
                                     modifier = GlanceModifier.size(if (compact) 19.dp else 22.dp),
                                 )
                             }
@@ -226,6 +234,7 @@ class PlayerWidget : GlanceAppWidget() {
                                 hitSize = if (compact) 36 else 44,
                                 iconSize = if (compact) 22 else 26,
                                 description = "Предыдущий трек",
+                                tint = assets.controlTint,
                                 action = actionRunCallback<PreviousTrackAction>(),
                             )
                             Spacer(GlanceModifier.width(if (compact) 8.dp else 20.dp))
@@ -234,6 +243,7 @@ class PlayerWidget : GlanceAppWidget() {
                                 hitSize = if (compact) 40 else 48,
                                 iconSize = if (compact) 28 else 34,
                                 description = if (isPlaying) "Пауза" else "Играть",
+                                tint = assets.controlTint,
                                 action = actionRunCallback<TogglePlaybackAction>(),
                             )
                             Spacer(GlanceModifier.width(if (compact) 8.dp else 20.dp))
@@ -242,6 +252,7 @@ class PlayerWidget : GlanceAppWidget() {
                                 hitSize = if (compact) 36 else 44,
                                 iconSize = if (compact) 22 else 26,
                                 description = "Следующий трек",
+                                tint = assets.controlTint,
                                 action = actionRunCallback<NextTrackAction>(),
                             )
                         }
@@ -251,7 +262,11 @@ class PlayerWidget : GlanceAppWidget() {
         }
     }
 
-    private suspend fun loadWidgetVisuals(context: Context, url: String?): WidgetVisuals {
+    private suspend fun loadWidgetVisuals(
+        context: Context,
+        url: String?,
+        darkTheme: Boolean,
+    ): WidgetVisuals {
         val rawCover = if (url.isNullOrBlank()) {
             null
         } else {
@@ -272,30 +287,43 @@ class PlayerWidget : GlanceAppWidget() {
             }
         }
         return withContext(Dispatchers.Default) {
-            val palette = extractPalette(rawCover)
+            val useDarkBackdrop = rawCover != null || darkTheme
+            val palette = extractPalette(rawCover, darkTheme = useDarkBackdrop)
             val roundedCover = rawCover?.let { roundBitmap(it, it.width * 0.19f) }
-            val backdrop = buildBackdropBitmap(palette.primaryGlow, palette.secondaryGlow)
+            val backdrop = buildBackdropBitmap(palette.primaryGlow, palette.secondaryGlow, useDarkBackdrop)
             WidgetVisuals(
                 cover = roundedCover,
                 backdrop = backdrop,
+                surfaceFallback = if (useDarkBackdrop) Color(0xFF141218) else Color(0xFFF3F4F8),
+                placeholderBg = if (useDarkBackdrop) Color(0xFF231E33) else Color(0xFFE3E6F0),
+                titleColor = if (useDarkBackdrop) Color(0xFFF8F9FB) else Color(0xFF151821),
                 artistColor = Color(palette.artistTint),
+                controlTint = if (useDarkBackdrop) Color(0xF5FFFFFF) else Color(0xFF1C202B),
             )
         }
     }
 
-    private fun extractPalette(bitmap: Bitmap?): WidgetPalette {
+    private fun extractPalette(bitmap: Bitmap?, darkTheme: Boolean): WidgetPalette {
         if (bitmap == null) {
-            return WidgetPalette(
-                primaryGlow = 0xFF422F70.toInt(),
-                secondaryGlow = 0xFF282B5E.toInt(),
-                artistTint = 0xFFC5BBE0.toInt(),
-            )
+            return if (darkTheme) {
+                WidgetPalette(
+                    primaryGlow = 0xFF3E3168.toInt(),
+                    secondaryGlow = 0xFF22304C.toInt(),
+                    artistTint = 0xFFB8BDD0.toInt(),
+                )
+            } else {
+                WidgetPalette(
+                    primaryGlow = 0xFFD9DFF2.toInt(),
+                    secondaryGlow = 0xFFE7ECF8.toInt(),
+                    artistTint = 0xFF4F5A73.toInt(),
+                )
+            }
         }
         val sample = Bitmap.createScaledBitmap(bitmap, 24, 24, true)
         val hsl = FloatArray(3)
-        var bestHue = 265f
-        var bestSat = 0f
         var bestScore = -1f
+        var bestHue = 260f
+        var bestSat = 0.45f
         var sumR = 0L
         var sumG = 0L
         var sumB = 0L
@@ -314,7 +342,6 @@ class PlayerWidget : GlanceAppWidget() {
                 ColorUtils.RGBToHSL(r, g, b, hsl)
                 val s = hsl[1]
                 val l = hsl[2]
-                // Prefer rich mid-tone / vibrant pigments while suppressing near-white/black noise.
                 if (l in 0.12f..0.85f && s > 0.16f) {
                     val lightnessWeight = 1f - kotlin.math.abs(l - 0.45f)
                     val score = s * 2.2f + lightnessWeight * 0.5f
@@ -351,33 +378,34 @@ class PlayerWidget : GlanceAppWidget() {
         return WidgetPalette(primaryGlow, secondaryGlow, artistTint)
     }
 
-    private fun buildBackdropBitmap(primaryGlow: Int, secondaryGlow: Int): Bitmap {
+    private fun buildBackdropBitmap(primaryGlow: Int, secondaryGlow: Int, darkTheme: Boolean): Bitmap {
         val w = BACKDROP_W
         val h = BACKDROP_H
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
 
-        // Base deep obsidian diagonal foundation
-        val baseTop = ColorUtils.blendARGB(0xFF131118.toInt(), primaryGlow, 0.28f)
+        val foundationStart = if (darkTheme) 0xFF131118.toInt() else 0xFFF3F4F8.toInt()
+        val foundationMid = if (darkTheme) 0xFF121017.toInt() else 0xFFECEFF6.toInt()
+        val foundationEnd = if (darkTheme) 0xFF16131D.toInt() else 0xFFE6EBF5.toInt()
+        val baseTop = ColorUtils.blendARGB(foundationStart, primaryGlow, 0.28f)
         val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, w.toFloat(), h.toFloat(),
-                intArrayOf(baseTop, 0xFF121017.toInt(), 0xFF16131D.toInt()),
+                intArrayOf(baseTop, foundationMid, foundationEnd),
                 floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP,
             )
         }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), basePaint)
 
-        // Left ambient cover bleed behind the artwork squircle
         val leftGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
                 w * 0.16f,
                 h * 0.45f,
                 w * 0.46f,
                 intArrayOf(
-                    ColorUtils.setAlphaComponent(primaryGlow, 215),
-                    ColorUtils.setAlphaComponent(primaryGlow, 85),
+                    ColorUtils.setAlphaComponent(primaryGlow, if (darkTheme) 215 else 150),
+                    ColorUtils.setAlphaComponent(primaryGlow, if (darkTheme) 85 else 50),
                     0x00000000,
                 ),
                 floatArrayOf(0f, 0.50f, 1f),
@@ -386,15 +414,14 @@ class PlayerWidget : GlanceAppWidget() {
         }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), leftGlowPaint)
 
-        // Upper-right secondary glow echoing the artwork mood across the widget card
         val rightGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
                 w * 0.90f,
                 h * 0.12f,
                 w * 0.42f,
                 intArrayOf(
-                    ColorUtils.setAlphaComponent(secondaryGlow, 170),
-                    ColorUtils.setAlphaComponent(secondaryGlow, 55),
+                    ColorUtils.setAlphaComponent(secondaryGlow, if (darkTheme) 170 else 120),
+                    ColorUtils.setAlphaComponent(secondaryGlow, if (darkTheme) 55 else 40),
                     0x00000000,
                 ),
                 floatArrayOf(0f, 0.55f, 1f),
@@ -420,8 +447,13 @@ class PlayerWidget : GlanceAppWidget() {
         return output
     }
 
-    private fun ellipsize(value: String, max: Int): String =
-        if (value.length <= max) value else value.take((max - 1).coerceAtLeast(1)).trimEnd() + "…"
+    private data class ResolvedWidgetState(
+        val title: String,
+        val artist: String,
+        val coverUrl: String?,
+        val isPlaying: Boolean,
+        val darkTheme: Boolean,
+    )
 
     private data class WidgetPalette(
         val primaryGlow: Int,
@@ -432,13 +464,116 @@ class PlayerWidget : GlanceAppWidget() {
     private data class WidgetVisuals(
         val cover: Bitmap?,
         val backdrop: Bitmap,
+        val surfaceFallback: Color,
+        val placeholderBg: Color,
+        val titleColor: Color,
         val artistColor: Color,
+        val controlTint: Color,
     )
 
-    private companion object {
-        const val COVER_PX = 200
-        const val BACKDROP_W = 420
-        const val BACKDROP_H = 160
+    companion object {
+        private const val COVER_PX = 160
+        private const val BACKDROP_W = 320
+        private const val BACKDROP_H = 128
+
+        val KEY_TITLE = stringPreferencesKey("widget_title")
+        val KEY_ARTIST = stringPreferencesKey("widget_artist")
+        val KEY_COVER = stringPreferencesKey("widget_cover_url")
+        val KEY_PLAYING = booleanPreferencesKey("widget_is_playing")
+
+        private fun isDarkTheme(context: Context, mode: ThemeMode): Boolean = when (mode) {
+            ThemeMode.DARK, ThemeMode.AMOLED -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> (
+                context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                ) == Configuration.UI_MODE_NIGHT_YES
+        }
+
+        private suspend fun resolveWidgetDisplayState(
+            context: Context,
+            glanceId: GlanceId? = null,
+        ): ResolvedWidgetState {
+            val app = context.applicationContext as KwhaleApp
+            val darkTheme = isDarkTheme(context, app.settings.themeMode)
+            val loggedIn = app.settings.loggedIn && app.api.session() != null
+            if (!loggedIn) {
+                return ResolvedWidgetState(
+                    title = "KWhale",
+                    artist = "Войдите в аккаунт",
+                    coverUrl = null,
+                    isPlaying = false,
+                    darkTheme = darkTheme,
+                )
+            }
+
+            val snapshot = app.widgetSnapshot.load()
+            val liveState = app.player.state.value
+            val live = liveState.current
+            if (live != null) {
+                return ResolvedWidgetState(
+                    title = live.title,
+                    artist = live.artist,
+                    coverUrl = live.coverUrl,
+                    isPlaying = liveState.isPlaying,
+                    darkTheme = darkTheme,
+                )
+            }
+            if (snapshot != null) {
+                return ResolvedWidgetState(
+                    title = snapshot.title,
+                    artist = snapshot.artist,
+                    coverUrl = snapshot.coverUrl,
+                    isPlaying = snapshot.isPlaying,
+                    darkTheme = darkTheme,
+                )
+            }
+            if (glanceId != null) {
+                val prefs = runCatching {
+                    getAppWidgetState<Preferences>(context, PreferencesGlanceStateDefinition, glanceId)
+                }.getOrNull()
+                if (prefs != null && prefs[KEY_TITLE] != null) {
+                    return ResolvedWidgetState(
+                        title = prefs[KEY_TITLE] ?: "KWhale",
+                        artist = prefs[KEY_ARTIST] ?: "Нет активного трека",
+                        coverUrl = prefs[KEY_COVER],
+                        isPlaying = prefs[KEY_PLAYING] ?: false,
+                        darkTheme = darkTheme,
+                    )
+                }
+            }
+            return ResolvedWidgetState(
+                title = "KWhale",
+                artist = "Нет активного трека",
+                coverUrl = null,
+                isPlaying = false,
+                darkTheme = darkTheme,
+            )
+        }
+
+        suspend fun syncAll(context: Context) {
+            val manager = GlanceAppWidgetManager(context)
+            val ids = runCatching { manager.getGlanceIds(PlayerWidget::class.java) }.getOrDefault(emptyList())
+            if (ids.isEmpty()) return
+            val resolved = resolveWidgetDisplayState(context)
+            val widget = PlayerWidget()
+            for (gid in ids) {
+                runCatching {
+                    updateAppWidgetState(context, PreferencesGlanceStateDefinition, gid) { prefs ->
+                        prefs.toMutablePreferences().apply {
+                            this[KEY_TITLE] = resolved.title
+                            this[KEY_ARTIST] = resolved.artist
+                            if (resolved.coverUrl != null) {
+                                this[KEY_COVER] = resolved.coverUrl
+                            } else {
+                                remove(KEY_COVER)
+                            }
+                            this[KEY_PLAYING] = resolved.isPlaying
+                        }
+                    }
+                    widget.update(context, gid)
+                }
+            }
+        }
     }
 }
 
@@ -448,6 +583,7 @@ private fun ControlButton(
     hitSize: Int,
     iconSize: Int,
     description: String,
+    tint: Color,
     action: Action,
 ) {
     Box(
@@ -460,7 +596,7 @@ private fun ControlButton(
         Image(
             provider = ImageProvider(icon),
             contentDescription = description,
-            colorFilter = ColorFilter.tint(ColorProvider(Color(0xFFF6F7FA))),
+            colorFilter = ColorFilter.tint(ColorProvider(tint)),
             modifier = GlanceModifier.size(iconSize.dp),
         )
     }
@@ -470,15 +606,23 @@ class PlayerWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = PlayerWidget()
 }
 
+private suspend fun handleTransportAction(context: Context, action: WidgetControlAction) {
+    val app = context.applicationContext as KwhaleApp
+    if (!app.settings.loggedIn || app.api.session() == null) {
+        PlayerWidget.syncAll(context)
+        return
+    }
+    app.player.handleWidgetAction(action, app.widgetSnapshot.loadLastTrack())
+    PlayerWidget.syncAll(context)
+}
+
 class TogglePlaybackAction : ActionCallback {
     override suspend fun onAction(
         context: Context,
         glanceId: GlanceId,
         parameters: androidx.glance.action.ActionParameters,
     ) {
-        val app = context.applicationContext as KwhaleApp
-        app.player.toggle()
-        PlayerWidget().updateAll(context)
+        handleTransportAction(context, WidgetControlAction.TOGGLE)
     }
 }
 
@@ -488,9 +632,7 @@ class NextTrackAction : ActionCallback {
         glanceId: GlanceId,
         parameters: androidx.glance.action.ActionParameters,
     ) {
-        val app = context.applicationContext as KwhaleApp
-        app.player.next()
-        PlayerWidget().updateAll(context)
+        handleTransportAction(context, WidgetControlAction.NEXT)
     }
 }
 
@@ -500,23 +642,6 @@ class PreviousTrackAction : ActionCallback {
         glanceId: GlanceId,
         parameters: androidx.glance.action.ActionParameters,
     ) {
-        val app = context.applicationContext as KwhaleApp
-        app.player.previous()
-        PlayerWidget().updateAll(context)
-    }
-}
-
-class OpenQueueAction : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: androidx.glance.action.ActionParameters,
-    ) {
-        context.startActivity(
-            Intent(context, MainActivity::class.java).apply {
-                putExtra(MainActivity.EXTRA_OPEN_QUEUE, true)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            },
-        )
+        handleTransportAction(context, WidgetControlAction.PREVIOUS)
     }
 }

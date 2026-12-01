@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,11 +79,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -91,11 +94,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -104,9 +104,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.sign
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.design.KwhaleCoverPalette
 import org.dueattendant149.kwhale.design.KwhaleSpacing
@@ -133,7 +133,6 @@ fun PlayerScreen(
     val track = state.current ?: return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
     val reducedMotion = rememberReducedMotionEnabled()
 
     val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
@@ -189,13 +188,6 @@ fun PlayerScreen(
         ),
         label = "playerLikeScale",
     )
-
-    val artwork = PlayerArtwork(
-        id = track.remoteId ?: track.id.toString(),
-        coverUrl = track.coverUrl,
-        title = track.title,
-    )
-    val artworkSwipeOffset = remember(artwork.id) { Animatable(0f) }
 
     fun showPlayerMsg(message: String) {
         scope.launch {
@@ -254,92 +246,86 @@ fun PlayerScreen(
     fun PlayerArtworkCard(modifier: Modifier = Modifier) {
         val shape = RoundedCornerShape(20.dp)
         val swipeEnabled = app.settings.artworkSwipeEnabled
-        val swipeThresholdPx = with(density) { 72.dp.toPx() }
-        val maxSwipePx = with(density) { 140.dp.toPx() }
-        val flingVelocityPx = with(density) { 900.dp.toPx() } // fast flick skips even over a short drag
+        val queue = remember(state.queue, track.id) {
+            if (state.queue.isNotEmpty()) state.queue else listOf(track)
+        }
+        val activeIndex = state.index.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+        val pagerState = rememberPagerState(
+            initialPage = activeIndex,
+            pageCount = { queue.size },
+        )
+        var lastDispatchedPage by remember { mutableIntStateOf(-1) }
 
-        Box(
-            modifier = modifier.let { base ->
-                if (!swipeEnabled) base
-                else base.pointerInput(artwork.id) {
-                var totalDrag = 0f
-                val velocityTracker = VelocityTracker()
-                // Track phase: 1:1 with the finger; past the travel limit the
-                // cover resists (rubber-band) instead of hitting a hard wall.
-                fun rubberBand(drag: Float): Float {
-                    val excess = abs(drag) - maxSwipePx
-                    return if (excess <= 0f) drag
-                    else sign(drag) * (maxSwipePx + excess * 0.25f)
-                }
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        totalDrag = 0f
-                        velocityTracker.resetTracking()
-                    },
-                    onDragCancel = {
-                        totalDrag = 0f
-                        scope.launch { artworkSwipeOffset.animateTo(0f, spring()) }
-                    },
-                    onDragEnd = {
-                        val delta = totalDrag
-                        val velocity = velocityTracker.calculateVelocity().x
-                        totalDrag = 0f
-                        // Dismiss on distance OR velocity: a fast flick counts
-                        // even when the cover barely moved.
-                        when {
-                            delta > swipeThresholdPx || velocity > flingVelocityPx ->
-                                app.player.previous()
-                            delta < -swipeThresholdPx || velocity < -flingVelocityPx ->
-                                app.player.next()
-                        }
-                        // Release phase: a spring seeded with the finger's
-                        // velocity — the cover leaves the finger at its speed.
-                        scope.launch {
-                            artworkSwipeOffset.animateTo(
-                                0f,
-                                spring(
-                                    dampingRatio = 0.75f,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                                initialVelocity = velocity,
-                            )
-                        }
-                    },
-                ) { change, dragAmount ->
-                    change.consume()
-                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                    totalDrag = rubberBand(totalDrag + dragAmount)
-                    if (!reducedMotion) {
-                        scope.launch { artworkSwipeOffset.snapTo(totalDrag) }
-                    }
-                }
+        // Keep pager aligned with external index changes (Next/Prev/Auto/Queue),
+        // skipping redundant jump-backs right after our own swipe settled.
+        LaunchedEffect(activeIndex, queue.size) {
+            if (activeIndex == lastDispatchedPage) {
+                lastDispatchedPage = -1
+                return@LaunchedEffect
             }
-            },
-        ) {
-            AnimatedContent(
-                targetState = artwork,
-                transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(160)) },
-                label = "artwork",
-            ) { art ->
-                key(art.id) {
-                    CoverArt(
-                        imageUrl = art.coverUrl,
-                        contentDescription = "Обложка: ${art.title}",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .graphicsLayer {
-                                translationX = if (reducedMotion) 0f else artworkSwipeOffset.value
-                            }
-                            .then(
-                                if (isLight) Modifier.shadow(16.dp, shape)
-                                else Modifier,
-                            ),
-                        shape = shape,
-                        iconSize = 64,
-                        seed = art.title,
+            lastDispatchedPage = -1
+            if (pagerState.currentPage != activeIndex && !pagerState.isScrollInProgress) {
+                if (reducedMotion || abs(activeIndex - pagerState.currentPage) > 2) {
+                    pagerState.scrollToPage(activeIndex)
+                } else {
+                    pagerState.animateScrollToPage(
+                        page = activeIndex,
+                        animationSpec = spring(
+                            dampingRatio = 0.85f,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
                     )
                 }
+            }
+        }
+
+        // Dispatch track switch only when a user drag settles onto another page.
+        LaunchedEffect(pagerState, queue.size) {
+            snapshotFlow { pagerState.settledPage }
+                .distinctUntilChanged()
+                .collect { settled ->
+                    val target = settled.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+                    if (target != activeIndex) {
+                        lastDispatchedPage = target
+                        app.player.jumpTo(target)
+                    }
+                }
+        }
+
+        Box(modifier = modifier) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = swipeEnabled && queue.size > 1,
+                beyondViewportPageCount = 1,
+                pageSpacing = 16.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) { page ->
+                val pageTrack = queue.getOrNull(page) ?: track
+                val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                    .coerceIn(-1f, 1f)
+                val absOffset = abs(pageOffset)
+                val scale = if (reducedMotion) 1f else 1f - 0.08f * absOffset
+                val alpha = 1f - 0.25f * absOffset
+
+                CoverArt(
+                    imageUrl = pageTrack.coverUrl,
+                    contentDescription = "Обложка: ${pageTrack.title}",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            this.alpha = alpha
+                        }
+                        .then(
+                            if (isLight) Modifier.shadow(16.dp, shape)
+                            else Modifier,
+                        ),
+                    shape = shape,
+                    iconSize = 64,
+                    seed = pageTrack.title,
+                )
             }
         }
     }
@@ -770,14 +756,14 @@ fun PlayerScreen(
 
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
-            targetState = artwork,
+            targetState = Triple(track.remoteId ?: track.id.toString(), track.coverUrl, track.title),
             transitionSpec = { fadeIn(tween(320)) togetherWith fadeOut(tween(180)) },
             label = "playerBackground",
             modifier = Modifier.fillMaxSize(),
-        ) { art ->
+        ) { (_, coverUrl, title) ->
             PlayerBackground(
-                coverUrl = art.coverUrl,
-                seed = art.title,
+                coverUrl = coverUrl,
+                seed = title,
                 isLight = isLight,
             )
         }
@@ -915,12 +901,6 @@ private fun EqualizerIndicator(
         }
     }
 }
-
-private data class PlayerArtwork(
-    val id: String,
-    val coverUrl: String?,
-    val title: String,
-)
 
 @Composable
 private fun PlayerBackground(coverUrl: String?, seed: String, isLight: Boolean) {

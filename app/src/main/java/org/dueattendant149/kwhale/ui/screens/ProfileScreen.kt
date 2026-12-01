@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
@@ -69,6 +70,7 @@ import org.dueattendant149.kwhale.data.uploadAudioTrackFromUri
 import org.dueattendant149.kwhale.design.KwhalePlural
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.network.model.EnrichmentProposal
+import org.dueattendant149.kwhale.ui.components.AccountEditDialog
 import org.dueattendant149.kwhale.ui.components.CoverArt
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 import org.dueattendant149.kwhale.ui.components.ShimmerBox
@@ -100,6 +102,7 @@ fun ProfileScreen(
     var enrichments by remember { mutableStateOf(cached?.enrichments.orEmpty()) }
     var loading by remember { mutableStateOf(cached == null) }
     var uploading by remember { mutableStateOf(false) }
+    var showEditProfile by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
@@ -129,7 +132,9 @@ fun ProfileScreen(
         runCatching { app.api.me() }.onSuccess { me ->
             name = me.displayName
             email = me.email.orEmpty()
-            avatar = me.avatar?.let { app.api.imageUrl(it.id) }
+            avatar = me.avatar
+                ?.takeIf { it.id.isNotBlank() && it.id != "placeholder" }
+                ?.let { app.api.imageUrl(it.id) }
         }
         trackCount = runCatching { app.api.libraryTracks(limit = 1).total }.getOrNull() ?: trackCount
         playlistCount = runCatching { app.api.libraryPlaylists(limit = 1).total }.getOrNull() ?: playlistCount
@@ -252,6 +257,9 @@ fun ProfileScreen(
         }
         item { HorizontalDivider(Modifier.padding(horizontal = 20.dp)) }
         item {
+            ProfileRow("Изменить профиль и пароль", Icons.Rounded.Edit, { showEditProfile = true })
+        }
+        item {
             ProfileRow("История", Icons.Rounded.History, onHistory)
         }
         item {
@@ -303,6 +311,26 @@ fun ProfileScreen(
                 destructive = true,
             )
         }
+    }
+
+    if (showEditProfile) {
+        AccountEditDialog(
+            app = app,
+            initialName = name,
+            initialEmail = email,
+            onDismiss = { showEditProfile = false },
+            onProfileSaved = { updated ->
+                name = updated.displayName
+                email = updated.email.orEmpty()
+                showEditProfile = false
+                reloadKey += 1
+                scope.launch { snackbarHost?.showSnackbar("Профиль обновлён") }
+            },
+            onPasswordSaved = {
+                showEditProfile = false
+                scope.launch { snackbarHost?.showSnackbar("Пароль обновлён") }
+            },
+        )
     }
 
     if (showAbout) {

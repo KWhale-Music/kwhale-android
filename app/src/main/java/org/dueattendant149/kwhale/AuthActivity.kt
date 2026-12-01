@@ -88,12 +88,16 @@ class AuthActivity : ComponentActivity() {
 
     private fun openMain() {
         val pendingDeepLink = intent.getStringExtra(MainActivity.EXTRA_DEEP_LINK_URI)
+        val openQueue = intent.getBooleanExtra(MainActivity.EXTRA_OPEN_QUEUE, false)
+        val openPlayer = intent.getBooleanExtra(MainActivity.EXTRA_OPEN_PLAYER, false)
         startActivity(
             Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 if (!pendingDeepLink.isNullOrBlank()) {
                     putExtra(MainActivity.EXTRA_DEEP_LINK_URI, pendingDeepLink)
                 }
+                if (openQueue) putExtra(MainActivity.EXTRA_OPEN_QUEUE, true)
+                if (openPlayer) putExtra(MainActivity.EXTRA_OPEN_PLAYER, true)
             },
         )
         finish()
@@ -166,6 +170,7 @@ private fun AuthScreen(
                     app.api.login(email.trim(), password)
                 }
             }.onSuccess {
+                app.cache.clearAll()
                 app.settings.loggedIn = true
                 if (registerMode) app.settings.onboardingDone = false
                 onLoggedIn()

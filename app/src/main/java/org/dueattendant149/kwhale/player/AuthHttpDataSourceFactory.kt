@@ -16,6 +16,7 @@ class AuthHttpDataSourceFactory(
     private val allowedHost: () -> String? = { null },
     /** Called once on HTTP 401 with the stale token, then the open is retried. */
     private val refreshToken: ((String?) -> Unit)? = null,
+    private val consumeBypassEdge: () -> Boolean = { false },
     private val delegate: HttpDataSource.Factory = DefaultHttpDataSource.Factory(),
 ) : HttpDataSource.Factory {
 
@@ -31,24 +32,29 @@ class AuthHttpDataSourceFactory(
                         "Blocked non-API media host: ${dataSpec.uri.host}",
                     )
                 }
-                fun authorized(spec: DataSpec): DataSpec {
+                val bypassEdge = consumeBypassEdge()
+
+                fun authorized(spec: DataSpec, forceFreshEdge: Boolean = bypassEdge): DataSpec {
                     val token = tokenProvider()
-                    return if (token.isNullOrBlank()) {
-                        spec
-                    } else {
-                        spec.withAdditionalHeaders(
-                            mapOf("Authorization" to "Bearer $token"),
-                        )
+                    val headers = buildMap {
+                        if (!token.isNullOrBlank()) put("Authorization", "Bearer $token")
+                        if (forceFreshEdge) put("X-Bypass-Edge", "1")
                     }
+                    return if (headers.isEmpty()) spec else spec.withAdditionalHeaders(headers)
                 }
 
                 val staleToken = tokenProvider()
                 return try {
                     source.open(authorized(dataSpec))
                 } catch (e: HttpDataSource.InvalidResponseCodeException) {
-                    if (e.responseCode != 401 || refreshToken == null) throw e
-                    refreshToken(staleToken)
-                    source.open(authorized(dataSpec))
+                    if (e.responseCode == 401 && refreshToken != null) {
+                        refreshToken(staleToken)
+                        source.open(authorized(dataSpec))
+                    } else if (!bypassEdge && e.responseCode in setOf(416, 500, 502, 503, 504)) {
+                        source.open(authorized(dataSpec, forceFreshEdge = true))
+                    } else {
+                        throw e
+                    }
                 }
             }
         }

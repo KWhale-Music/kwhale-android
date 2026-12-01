@@ -126,7 +126,7 @@ class KwhaleApp : Application() {
                         // Keep the last track visible on the widget, just paused.
                         widgetSnapshot.setPlaying(false)
                     }
-                    runCatching { PlayerWidget().updateAll(this@KwhaleApp) }
+                    runCatching { PlayerWidget.syncAll(this@KwhaleApp) }
                 }
         }
     }
@@ -134,7 +134,7 @@ class KwhaleApp : Application() {
     fun reconfigureApi(newBaseUrl: String) {
         settings.apiBaseUrl = newBaseUrl
         library.clear()
-        cache.invalidateLibrary()
+        cache.clearAll()
         initApiAndEvents(settings.apiBaseUrl)
     }
 

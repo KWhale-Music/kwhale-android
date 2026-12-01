@@ -24,6 +24,7 @@ import org.dueattendant149.kwhale.design.ThemeMode
 import org.dueattendant149.kwhale.design.KwhaleAccents
 import org.dueattendant149.kwhale.design.KwhaleTheme
 import org.dueattendant149.kwhale.ui.KwhaleRoot
+import org.dueattendant149.kwhale.widget.PlayerWidget
 
 class MainActivity : ComponentActivity() {
 
@@ -125,10 +126,13 @@ class MainActivity : ComponentActivity() {
 
     private fun performLogout() {
         lifecycleScope.launch {
+            runCatching { app.player.stop() }
             runCatching { app.api.logout() }
             app.settings.loggedIn = false
             app.library.clear()
-            app.cache.invalidateLibrary()
+            app.cache.clearAll()
+            app.widgetSnapshot.clear()
+            runCatching { PlayerWidget.syncAll(this@MainActivity) }
             startActivity(
                 Intent(this@MainActivity, AuthActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

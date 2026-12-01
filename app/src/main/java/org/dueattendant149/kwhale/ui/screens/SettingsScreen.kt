@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,6 +60,7 @@ import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.download.Downloads
 import org.dueattendant149.kwhale.player.PlaybackCache
+import org.dueattendant149.kwhale.ui.components.AccountEditDialog
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -95,8 +95,6 @@ fun SettingsScreen(
 
     var accountEmail by remember { mutableStateOf("") }
     var displayNameInput by remember { mutableStateOf("") }
-    var savingAccount by remember { mutableStateOf(false) }
-    var accountError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         runCatching { app.api.me() }.onSuccess { user ->
@@ -133,7 +131,6 @@ fun SettingsScreen(
                 subtitle = displayNameInput.ifBlank { accountEmail.ifBlank { null } },
                 icon = Icons.Rounded.AccountCircle,
             ) {
-                accountError = null
                 showAccount.value = true
             }
             SettingsRow("Оформление", icon = Icons.Rounded.Palette, onClick = onAppearance)
@@ -279,72 +276,20 @@ fun SettingsScreen(
     }
 
     if (showAccount.value) {
-        AlertDialog(
-            onDismissRequest = { if (!savingAccount) showAccount.value = false },
-            title = { Text("Профиль аккаунта") },
-            text = {
-                Column {
-                    if (accountEmail.isNotBlank()) {
-                        Text(
-                            text = accountEmail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    OutlinedTextField(
-                        value = displayNameInput,
-                        onValueChange = { displayNameInput = it },
-                        label = { Text("Отображаемое имя") },
-                        singleLine = true,
-                        enabled = !savingAccount,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    accountError?.let { msg ->
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
+        AccountEditDialog(
+            app = app,
+            initialName = displayNameInput,
+            initialEmail = accountEmail,
+            onDismiss = { showAccount.value = false },
+            onProfileSaved = { updated ->
+                displayNameInput = updated.displayName
+                accountEmail = updated.email.orEmpty()
+                showAccount.value = false
+                scope.launch { snackbar?.showSnackbar("Профиль обновлён") }
             },
-            confirmButton = {
-                TextButton(
-                    enabled = !savingAccount && displayNameInput.trim().isNotEmpty(),
-                    onClick = {
-                        val trimmed = displayNameInput.trim()
-                        if (trimmed.isEmpty()) return@TextButton
-                        savingAccount = true
-                        accountError = null
-                        scope.launch {
-                            runCatching { app.api.updateMe(trimmed) }
-                                .onSuccess { updated ->
-                                    displayNameInput = updated.displayName
-                                    app.cache.invalidateProfile()
-                                    savingAccount = false
-                                    showAccount.value = false
-                                    snackbar?.showSnackbar("Имя обновлено")
-                                }
-                                .onFailure { err ->
-                                    savingAccount = false
-                                    accountError = err.message ?: "Не удалось обновить профиль"
-                                }
-                        }
-                    },
-                ) {
-                    if (savingAccount) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text("Сохранить")
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !savingAccount, onClick = { showAccount.value = false }) {
-                    Text("Отмена")
-                }
+            onPasswordSaved = {
+                showAccount.value = false
+                scope.launch { snackbar?.showSnackbar("Пароль обновлён") }
             },
         )
     }

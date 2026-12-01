@@ -15,7 +15,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,10 +27,15 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.dueattendant149.kwhale.SettingsStore
 import org.dueattendant149.kwhale.analytics.EventTracker
 import org.dueattendant149.kwhale.download.DownloadStore
 import org.dueattendant149.kwhale.model.Track
+import java.util.concurrent.atomic.AtomicBoolean
+
+enum class WidgetControlAction { TOGGLE, NEXT, PREVIOUS }
 
 /**
  * UI-side handle for the Media3 playback service. Playback itself lives in
@@ -51,6 +58,8 @@ class Media3Player(
         MediaController.Builder(context, sessionToken).buildAsync()
 
     private var controller: MediaController? = null
+    private val controllerReady = CompletableDeferred<MediaController?>()
+    private val bypassEdgeOnNextOpen = AtomicBoolean(false)
     private val planner = QueuePlanner(
         initialShuffle = settings.persistShuffleRepeat && settings.shuffleEnabled,
     )
@@ -238,6 +247,7 @@ class Media3Player(
                 // upstream read error, and the token refresh path may have just
                 // rotated the Authorization header.
                 retriedErrorKey = key
+                requestEdgeBypassOnRetry()
                 val pos = if (error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE) {
                     0L
                 } else {
@@ -260,6 +270,7 @@ class Media3Player(
             {
                 val ctrl = runCatching { controllerFuture.get() }.getOrNull()
                 controller = ctrl
+                controllerReady.complete(ctrl)
                 if (ctrl != null) {
                     ctrl.addListener(listener)
                     ctrl.shuffleModeEnabled = false
@@ -373,12 +384,37 @@ class Media3Player(
         _playbackError.value = null
     }
 
+    fun requestEdgeBypassOnRetry() {
+        bypassEdgeOnNextOpen.set(true)
+    }
+
+    fun consumeEdgeBypassOnOpen(): Boolean = bypassEdgeOnNextOpen.getAndSet(false)
+
+    suspend fun handleWidgetAction(action: WidgetControlAction, fallbackTrack: Track?) {
+        val ready = controller ?: withTimeoutOrNull(3_000L) { controllerReady.await() }
+        withContext(Dispatchers.Main.immediate) {
+            if (ready == null) return@withContext
+            if (planner.isEmpty) {
+                if (fallbackTrack != null) {
+                    playQueue(listOf(fallbackTrack), surface = "widget")
+                }
+                return@withContext
+            }
+            when (action) {
+                WidgetControlAction.TOGGLE -> toggle()
+                WidgetControlAction.NEXT -> next()
+                WidgetControlAction.PREVIOUS -> previous()
+            }
+        }
+    }
+
     fun retryCurrent() {
         val current = controller ?: return
         _playbackError.value = null
         playRequestedAt = SystemClock.elapsedRealtime()
         loggedReadyKey = null
         retriedErrorKey = null
+        requestEdgeBypassOnRetry()
         current.prepare()
         current.play()
         publish()

@@ -421,4 +421,39 @@ class KwhaleApiTest {
         assertEquals("GET", getReq.method)
         assertTrue(getReq.path.orEmpty().endsWith("/share/b8b9f730"))
     }
+
+    @Test
+    fun updatesProfileAndChangesPassword() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"id":"user_1","email":"new@kwhale.local","displayName":"New Name","avatar":{"id":"placeholder"}}"""),
+        )
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        val session = Session(
+            accessToken = "access",
+            refreshToken = "refresh",
+            expiresAtEpochSec = Long.MAX_VALUE,
+            user = User(id = "user_1", displayName = "Old", email = "old@kwhale.local"),
+        )
+        val api = ApiFactory.createInMemory(config(), session)
+
+        val updated = api.updateMe(displayName = "New Name", email = "new@kwhale.local")
+        assertEquals("New Name", updated.displayName)
+        assertEquals("new@kwhale.local", updated.email)
+        val patchReq = server.takeRequest()
+        assertEquals("PATCH", patchReq.method)
+        assertTrue(patchReq.path.orEmpty().endsWith("/me"))
+        val patchBody = patchReq.body.readUtf8()
+        assertTrue(patchBody.contains("\"displayName\":\"New Name\""))
+        assertTrue(patchBody.contains("\"email\":\"new@kwhale.local\""))
+
+        api.changePassword("veryStrong99")
+        val putReq = server.takeRequest()
+        assertEquals("PUT", putReq.method)
+        assertTrue(putReq.path.orEmpty().endsWith("/me/password"))
+        assertTrue(putReq.body.readUtf8().contains("\"newPassword\":\"veryStrong99\""))
+    }
 }

@@ -2,6 +2,7 @@ package org.dueattendant149.kwhale.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -9,16 +10,31 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import org.dueattendant149.kwhale.MainActivity
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.MainActivity
+import org.dueattendant149.kwhale.R
 
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var prefetcher: QueuePrefetcher? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
@@ -27,6 +43,7 @@ class PlaybackService : MediaSessionService() {
             tokenProvider = { app.api.session()?.accessToken },
             allowedHost = { app.api.config.baseHost },
             refreshToken = { stale -> app.api.refreshSession(stale) },
+            consumeBypassEdge = { app.player.consumeEdgeBypassOnOpen() },
         )
         val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
         val playbackCache = PlaybackCache.get(this)
@@ -67,14 +84,87 @@ class PlaybackService : MediaSessionService() {
         val sessionActivity = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_OPEN_PLAYER, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        val toggleLikeCommand = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
+        val callback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ): MediaSession.ConnectionResult {
+                val base = super.onConnect(session, controller)
+                val availableCommands = base.availableSessionCommands
+                    .buildUpon()
+                    .add(toggleLikeCommand)
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailablePlayerCommands(base.availablePlayerCommands)
+                    .setAvailableSessionCommands(availableCommands)
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle,
+            ): ListenableFuture<SessionResult> {
+                if (customCommand.customAction == ACTION_TOGGLE_LIKE) {
+                    app.player.state.value.current?.let { track ->
+                        app.reactions.toggleLike(track, surface = "notification")
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                return super.onCustomCommand(session, controller, customCommand, args)
+            }
+        }
+
         mediaSession = MediaSession.Builder(this, exoPlayer)
             .setSessionActivity(sessionActivity)
+            .setCallback(callback)
             .build()
+
+        serviceScope.launch {
+            combine(
+                app.player.state.map { it.current },
+                app.reactions.likedOverrides,
+            ) { track, overrides ->
+                if (track == null || track.remoteId.isNullOrBlank()) {
+                    null
+                } else {
+                    val key = track.remoteId ?: track.id.toString()
+                    app.reactions.isLiked(key, track.isLiked, overrides)
+                }
+            }
+                .distinctUntilChanged()
+                .collect { liked ->
+                    val session = mediaSession ?: return@collect
+                    val buttons = if (liked != null) {
+                        listOf(buildLikeButton(liked))
+                    } else {
+                        emptyList()
+                    }
+                    session.setMediaButtonPreferences(buttons)
+                    session.setCustomLayout(buttons)
+                }
+        }
     }
+
+    private fun buildLikeButton(liked: Boolean): CommandButton =
+        CommandButton.Builder(
+            if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
+        )
+            .setSessionCommand(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+            .setCustomIconResId(
+                if (liked) R.drawable.ic_favorite_filled else R.drawable.ic_favorite,
+            )
+            .setDisplayName(if (liked) "Убрать лайк" else "Лайк")
+            .build()
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
@@ -90,6 +180,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
         prefetcher?.release()
         prefetcher = null
         mediaSession?.run {
@@ -98,5 +189,9 @@ class PlaybackService : MediaSessionService() {
         }
         mediaSession = null
         super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_TOGGLE_LIKE = "org.dueattendant149.kwhale.action.TOGGLE_LIKE"
     }
 }
