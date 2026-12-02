@@ -1,5 +1,5 @@
 ---
-verified at: 2026-11-21
+verified at: 2026-12-02 (openapi 0.2.0)
 owns: kwhale-android/api/openapi.yaml
 breaks if: меняется версия или маршруты openapi.yaml
 ---
@@ -8,8 +8,8 @@ breaks if: меняется версия или маршруты openapi.yaml
 
 Системная спецификация KWhale v1: [`../../kwhale-v3/docs/KWHALE_V1_SPEC.md`](../../kwhale-v3/docs/KWHALE_V1_SPEC.md) · шеринг `/share`: [`../../kwhale-v3/docs/SHARE_SPEC.md`](../../kwhale-v3/docs/SHARE_SPEC.md).
 
-`openapi.yaml` — единственный источник истины для клиента и KWhale-v3.
-Версия: **0.2.0** (Core music + Share + Recommendations, **56 paths / 64 schemas**).
+`openapi.yaml` — единственный источник истины для клиентов и KWhale-v3.
+Версия: **0.2.0** (Core music + Share + Recommendations + Profile/Revision/Releases, **59 paths / 67 schemas**).
 
 ## 1. Один origin
 
@@ -23,6 +23,9 @@ breaks if: меняется версия или маршруты openapi.yaml
 - загрузка своего аудио — `POST /uploads/tracks`;
 - шеринг с веб-превью (на том же origin `/share/s/{id}`) — `POST /share`, `GET /share/{shareId}`;
 - рекомендации, поиск, события — только через этот API;
+- `GET /v1/me`, `PATCH /v1/me` `{"displayName"?, "email"?}`, `PUT /v1/me/password` `{"newPassword"}`;
+- `GET /v1/library/revision` (`tracksRevision`/`collectionsRevision` для diff-синка) и `PUT /v1/library/tracks/order`;
+- `GET /v1/app-release/latest`, `GET /v1/app-release/apk` (с `Range`) — обновления клиента;
 - в JSON API **нет** прямых CDN-ссылок третьих сторон: обложки/аудио и share-превью идут с origin KWhale.
 
 ## 2. Авторизация
@@ -77,7 +80,7 @@ RFC 7807, `application/problem+json`:
 - `GET` и `HEAD /tracks/{id}/stream` — `audio/mpeg|mp4|ogg|flac`, `Accept-Ranges: bytes`, `Content-Disposition: inline`;
 - `Range` → `206 Partial Content`;
 - авторизация Bearer JWT или короткоживущей HMAC-подписью `?exp=&sig=`;
-- без redirect на внешний host.
+- без redirect на внешний host; на edge-прокси поддерживается заголовок `X-Bypass-Edge: 1` для одноразового обхода кэша при ретрае.
 
 ### Скачивание
 
@@ -92,12 +95,12 @@ RFC 7807, `application/problem+json`:
 - поддержка `ETag`/`304`;
 - при отсутствии обложки — placeholder.
 
-## 7. Рекомендации и заглушки
+## 7. Рекомендации и события
 
-- `GET /home` — секции из библиотеки; рекомендательные секции пустые.
-- `GET /recommendations/top-artists`, `/genres`, `/onboarding` — простые данные/заглушки.
-- `GET /mixes`, `GET /mixes/{id}/tracks` — заглушки до recommendation-модуля.
-- Радио в контракт не входит.
+- `GET /home` — секции `for_you`, `moods`, `discovery` + библиотечные полки;
+- `GET /recommendations/top-artists`, `/genres`, `GET/PUT /recommendations/onboarding`;
+- `GET /mixes`, `GET /mixes/{id}/tracks`, `POST /mixes/prompt`, `GET /tracks/{id}/similar`, `GET/PUT /scoring/profiles/{label}`;
+- Радио как отдельный роутер в контракт не входит (`radio:<trackId>` работает как пресет микса).
 - `POST /events` — raw-события для будущего рекомендательного слоя:
   `playbackId`, `listenedMs`, `trackDurationMs`, `startedAt`, `endedAt`,
   `timezoneOffsetMinutes`, `surface`, `sessionId`, `deviceId`, `query`,

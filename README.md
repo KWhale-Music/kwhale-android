@@ -27,10 +27,13 @@ offline downloads, a home-screen widget and share links that open directly in th
 
 - **Material 3 throughout** — dynamic colors (Monet), pure-black AMOLED, 129 accents,
   dark / light / system themes.
-- **Playback** — AndroidX Media3 `MediaSessionService`: background, notification shade,
-  lock-screen controls, queue, lyrics.
-- **Offline downloads** — built on WorkManager; local playback survives server URL changes
-  (files are keyed by remote ID, not URL).
+- **Playback** — AndroidX Media3 `MediaSessionService`: background, notification shade
+  (with quick like action), lock-screen controls, smooth `HorizontalPager` + `graphicsLayer`
+  swipe navigation between tracks, queue, lyrics, and one-shot `X-Bypass-Edge` retry.
+- **Sync & offline downloads** — lightweight diff-sync via `/v1/library/revision`, WorkManager
+  offline downloads whose local playback survives server URL changes (keyed by remote ID).
+- **Profile & updates** — in-app profile editing (`displayName`, `email`, password change) and
+  same-origin APK updater (`/v1/app-release/*`).
 - **Widget** — a Glance mini-player that follows the M3 theme.
 - **Sharing** — share tracks/albums/artists, `kwhale://track|album|artist|share` deep links,
   incoming-track bottom sheet.
@@ -96,7 +99,7 @@ api/            — OpenAPI 3.1 KWhale Core v1 contract (+ mock)
 
 ## Status
 
-Beta — version `0.1.22`.
+Beta — version `0.1.26` (`versionCode 36`).
 
 ## License
 
