@@ -19,9 +19,14 @@ import java.io.File
  * Files live in filesDir/ui-cache and are versioned by key ("home-v1").
  * Writes are atomic and happen off the main thread.
  */
-class ContentCache(context: Context) {
+class ContentCache(private val dir: File) {
 
-    private val dir = File(context.filesDir, "ui-cache").apply { mkdirs() }
+    constructor(context: Context) : this(File(context.filesDir, "ui-cache"))
+
+    init {
+        dir.mkdirs()
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val memory = mutableMapOf<String, Any?>()
     private val json = Json {
@@ -29,21 +34,38 @@ class ContentCache(context: Context) {
         encodeDefaults = true
     }
 
+    @Volatile
+    var userScope: String = "anon"
+        set(value) {
+            val clean = value.trim().ifBlank { "anon" }
+            if (field != clean) {
+                field = clean
+            }
+        }
+
+    private fun scopedKey(key: String): String = "${userScope}__$key"
+
     @Suppress("UNCHECKED_CAST")
     fun <T> read(key: String, serializer: KSerializer<T>): T? {
-        if (memory.containsKey(key)) return memory[key] as T?
+        val scoped = scopedKey(key)
+        synchronized(memory) {
+            if (memory.containsKey(scoped)) return memory[scoped] as T?
+        }
         return runCatching {
-            val file = file(key)
+            val file = file(scoped)
             if (!file.isFile) return null
-            json.decodeFromString(serializer, file.readText()).also { memory[key] = it }
+            json.decodeFromString(serializer, file.readText()).also {
+                synchronized(memory) { memory[scoped] = it }
+            }
         }.getOrNull()
     }
 
     fun <T> write(key: String, serializer: KSerializer<T>, value: T) {
-        memory[key] = value
+        val scoped = scopedKey(key)
+        synchronized(memory) { memory[scoped] = value }
         scope.launch {
             runCatching {
-                val target = file(key)
+                val target = file(scoped)
                 val tmp = File(dir, "${target.name}.tmp")
                 tmp.writeText(json.encodeToString(serializer, value))
                 if (!tmp.renameTo(target)) {
@@ -55,7 +77,7 @@ class ContentCache(context: Context) {
     }
 
     fun isFresh(key: String, ttlMs: Long): Boolean {
-        val file = file(key)
+        val file = file(scopedKey(key))
         return file.isFile && System.currentTimeMillis() - file.lastModified() < ttlMs
     }
 
@@ -66,8 +88,9 @@ class ContentCache(context: Context) {
     var onCollectionsInvalidated: (() -> Unit)? = null
 
     fun invalidate(key: String) {
-        memory.remove(key)
-        file(key).delete()
+        val scoped = scopedKey(key)
+        synchronized(memory) { memory.remove(scoped) }
+        file(scoped).delete()
     }
 
     fun invalidateHome() = invalidate(HOME)
@@ -87,13 +110,13 @@ class ContentCache(context: Context) {
     fun invalidateArtist(id: String) = invalidate(artist(id))
 
     fun clearAll() {
-        memory.clear()
+        synchronized(memory) { memory.clear() }
         dir.listFiles()?.forEach { it.delete() }
         onLibraryInvalidated?.invoke()
         onCollectionsInvalidated?.invoke()
     }
 
-    private fun file(key: String) = File(dir, "$key.json")
+    private fun file(scoped: String) = File(dir, "$scoped.json")
 
     companion object {
         const val HOME = "home-v1"

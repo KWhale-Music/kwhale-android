@@ -30,6 +30,7 @@ import org.dueattendant149.kwhale.network.ApiConfig
 import org.dueattendant149.kwhale.network.ApiFactory
 import org.dueattendant149.kwhale.network.HostPolicyInterceptor
 import org.dueattendant149.kwhale.network.KwhaleApi
+import org.dueattendant149.kwhale.network.model.Config
 import org.dueattendant149.kwhale.player.Media3Player
 import org.dueattendant149.kwhale.widget.PlayerSnapshotStore
 import org.dueattendant149.kwhale.widget.PlayerWidget
@@ -66,6 +67,13 @@ class KwhaleApp : Application() {
 
     lateinit var cache: ContentCache
         private set
+
+    @Volatile
+    var serverConfig: Config? = null
+        private set
+
+    val maxUploadBytes: Long
+        get() = serverConfig?.limits?.maxUploadBytes?.takeIf { it > 0L } ?: (100L * 1024 * 1024)
 
     val searchSession: SearchSession = SearchSession()
 
@@ -138,6 +146,11 @@ class KwhaleApp : Application() {
         initApiAndEvents(settings.apiBaseUrl)
     }
 
+    fun syncCacheUserScope() {
+        val uid = api.tokenStore.load()?.user?.id?.takeIf { it.isNotBlank() }
+        cache.userScope = if (uid != null) "u$uid" else "anon"
+    }
+
     private fun initApiAndEvents(baseUrl: String) {
         api = ApiFactory.create(
             context = this,
@@ -147,6 +160,10 @@ class KwhaleApp : Application() {
                 deviceId = deviceId(),
             ),
         )
+        syncCacheUserScope()
+        appScope.launch {
+            runCatching { api.config() }.onSuccess { cfg -> serverConfig = cfg }
+        }
         Coil.setImageLoader(
             ImageLoader.Builder(this)
                 .okHttpClient {

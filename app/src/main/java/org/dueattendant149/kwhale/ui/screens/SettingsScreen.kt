@@ -34,7 +34,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -89,9 +87,6 @@ fun SettingsScreen(
     var autoDownloadLikes by remember { mutableStateOf(settings.autoDownloadLikes) }
     var downloadWifiOnly by remember { mutableStateOf(settings.downloadWifiOnly) }
     val scope = rememberCoroutineScope()
-    val llmEndpoint = remember { mutableStateOf(settings.llmEndpoint) }
-    val llmApiKey = remember { mutableStateOf(settings.llmApiKey) }
-    val llmModel = remember { mutableStateOf(settings.llmModel) }
 
     var accountEmail by remember { mutableStateOf("") }
     var displayNameInput by remember { mutableStateOf("") }
@@ -234,32 +229,6 @@ fun SettingsScreen(
             SettingsRow("Кэш воспроизведения", icon = Icons.Rounded.PlayCircle) {
                 showCache.value = true
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            SettingsSectionLabel("AI-микс (LLM)")
-            OutlinedTextField(
-                value = llmEndpoint.value,
-                onValueChange = { llmEndpoint.value = it; settings.llmEndpoint = it },
-                label = { Text("Эндпоинт (OpenAI-совместимый)") },
-                placeholder = { Text("https://api.deepseek.com") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-            )
-            OutlinedTextField(
-                value = llmApiKey.value,
-                onValueChange = { llmApiKey.value = it; settings.llmApiKey = it },
-                label = { Text("API-ключ") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-            )
-            OutlinedTextField(
-                value = llmModel.value,
-                onValueChange = { llmModel.value = it; settings.llmModel = it },
-                label = { Text("Модель (необязательно)") },
-                placeholder = { Text("deepseek-chat") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-            )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SettingsRow("История", icon = Icons.Rounded.History, onClick = onHistory)
             SettingsRow("О приложении", icon = Icons.Rounded.Info) {

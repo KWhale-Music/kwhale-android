@@ -171,6 +171,7 @@ private fun AuthScreen(
                 }
             }.onSuccess {
                 app.cache.clearAll()
+                app.syncCacheUserScope()
                 app.settings.loggedIn = true
                 if (registerMode) app.settings.onboardingDone = false
                 onLoggedIn()

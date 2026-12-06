@@ -237,11 +237,8 @@ fun HomeScreen(
         scope.launch {
             runCatching {
                 app.api.promptMix(
-                    text,
-                    30,
-                    llmApiKey = app.settings.llmApiKey.ifBlank { null },
-                    llmEndpoint = app.settings.llmEndpoint.ifBlank { null },
-                    llmModel = app.settings.llmModel.ifBlank { null },
+                    prompt = text,
+                    size = 30,
                 )
             }
                 .onSuccess { page ->

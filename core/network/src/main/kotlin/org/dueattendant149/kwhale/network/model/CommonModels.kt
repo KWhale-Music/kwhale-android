@@ -96,12 +96,14 @@ data class Config(
         val downloads: Boolean = false,
         val playlists: Boolean = true,
         val offline: Boolean = false,
+        val aiMix: Boolean = true,
+        val aiMixLlm: Boolean = true,
     )
 
     @Serializable
     data class Limits(
         val maxPlaylistTracks: Int = 5000,
-        val maxUploadBytes: Long = 10L * 1024 * 1024,
+        val maxUploadBytes: Long = 100L * 1024 * 1024,
         val eventBatchSize: Int = 100,
     )
 

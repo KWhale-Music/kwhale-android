@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
             app.settings.loggedIn = false
             app.library.clear()
             app.cache.clearAll()
+            app.syncCacheUserScope()
             app.widgetSnapshot.clear()
             runCatching { PlayerWidget.syncAll(this@MainActivity) }
             startActivity(

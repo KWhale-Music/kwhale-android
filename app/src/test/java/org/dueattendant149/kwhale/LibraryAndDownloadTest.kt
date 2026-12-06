@@ -1,6 +1,9 @@
 package org.dueattendant149.kwhale
 
+import kotlinx.serialization.builtins.serializer
+import org.dueattendant149.kwhale.data.ContentCache
 import org.dueattendant149.kwhale.data.filterAndSortLibraryTracks
+import org.dueattendant149.kwhale.data.validateUploadSize
 import org.dueattendant149.kwhale.download.DownloadQueueStatus
 import org.dueattendant149.kwhale.download.DownloadQueueStore
 import org.dueattendant149.kwhale.model.Track as UiTrack
@@ -96,6 +99,36 @@ class LibraryAndDownloadTest {
             // Completing removes entry cleanly
             reloaded.markCompleted("trk_4")
             assertNull(reloaded.find("trk_4"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `validateUploadSize enforces limit cleanly`() {
+        validateUploadSize(1024L * 1024L, 100L * 1024L * 1024L)
+        val tooBig = runCatching { validateUploadSize(120L * 1024L * 1024L, 100L * 1024L * 1024L) }.exceptionOrNull()
+        assertTrue(tooBig is IllegalStateException)
+        assertTrue(tooBig?.message?.contains("100") == true)
+        assertTrue(runCatching { validateUploadSize(0L, 100L) }.isFailure)
+    }
+
+    @Test
+    fun `ContentCache isolates entries across user scopes`() {
+        val dir = createTempDirectory("kwhale-cache-test").toFile()
+        try {
+            val cache = ContentCache(dir)
+            cache.userScope = "u1"
+            cache.write("sample", String.serializer(), "user-one-payload")
+            assertEquals("user-one-payload", cache.read("sample", String.serializer()))
+
+            cache.userScope = "u2"
+            assertNull(cache.read("sample", String.serializer()))
+            cache.write("sample", String.serializer(), "user-two-payload")
+            assertEquals("user-two-payload", cache.read("sample", String.serializer()))
+
+            cache.userScope = "u1"
+            assertEquals("user-one-payload", cache.read("sample", String.serializer()))
         } finally {
             dir.deleteRecursively()
         }

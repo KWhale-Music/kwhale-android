@@ -36,6 +36,11 @@ class ApiClient(
         .addInterceptor(AuthInterceptor(tokenStore) { stale -> refreshSession(stale) })
         .build()
 
+    private val uploadClient: OkHttpClient = authenticatedClient.newBuilder()
+        .writeTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+
     private val refreshLock = Any()
 
     suspend fun <T> get(
@@ -99,7 +104,7 @@ class ApiClient(
             .header("X-Device-Id", config.deviceId)
         headers.forEach { (k, v) -> builder.header(k, v) }
         val request = builder.post(multipart).build()
-        return execute(authenticatedClient, request, serializer)
+        return execute(uploadClient, request, serializer)
     }
 
     /**
@@ -216,7 +221,11 @@ class ApiClient(
         val problem = runCatching { json.decodeFromString(Problem.serializer(), text) }.getOrNull()
         val message = problem?.detail
             ?: problem?.title
-            ?: "HTTP $statusCode"
+            ?: if (statusCode == 413) {
+                "Файл слишком большой для загрузки на сервер (HTTP 413)"
+            } else {
+                "HTTP $statusCode"
+            }
         return ApiException(statusCode, problem, message)
     }
 
