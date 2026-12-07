@@ -329,6 +329,25 @@ paths:
         '206': { description: Заголовки Range-среза }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /tracks/{trackId}/stream-link:
+    get:
+      tags: [Tracks]
+      operationId: getTrackStreamLink
+      summary: Временная подписанная ссылка на аудиопоток (?exp=&sig=) для внешних плееров (Lavalink и др.).
+      parameters:
+        - { $ref: '#/components/parameters/TrackId' }
+        - name: ttl
+          in: query
+          required: false
+          schema: { type: integer, minimum: 60, maximum: 86400, default: 3600 }
+      responses:
+        '200':
+          description: Подписанная ссылка
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackStreamLink' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /tracks/{trackId}/download:
     get:
       tags: [Tracks]
@@ -2054,3 +2073,12 @@ components:
         platforms:
           type: array
           items: { $ref: '#/components/schemas/SharePlatformLink' }
+
+    TrackStreamLink:
+      type: object
+      required: [url, path, exp, sig]
+      properties:
+        url: { type: string, format: uri }
+        path: { type: string }
+        exp: { type: integer }
+        sig: { type: string }
