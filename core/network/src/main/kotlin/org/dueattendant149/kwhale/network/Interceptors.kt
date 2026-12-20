@@ -38,7 +38,6 @@ class AuthInterceptor(
             return response
         }
 
-        response.close()
         val refreshed = synchronized(lock) {
             val latest = tokenStore.load()
             if (latest != null && latest.accessToken != session.accessToken) {
@@ -46,8 +45,9 @@ class AuthInterceptor(
             } else {
                 refresh(session.accessToken)
             }
-        } ?: return chain.proceed(original)
+        } ?: return response
 
+        response.close()
         return chain.proceed(
             original.newBuilder()
                 .header("Authorization", "Bearer ${refreshed.accessToken}")

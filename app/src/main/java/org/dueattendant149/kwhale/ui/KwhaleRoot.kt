@@ -226,7 +226,7 @@ fun KwhaleRoot(
     LaunchedEffect(deepLinkUri) {
         val raw = deepLinkUri ?: return@LaunchedEffect
         onDeepLinkHandled()
-        val parsed = runCatching { Uri.parse(raw) }.getOrNull() ?: return@LaunchedEffect
+        val parsed = org.dueattendant149.kwhale.util.suspendRunCatching { Uri.parse(raw) }.getOrNull() ?: return@LaunchedEffect
         val host = parsed.host?.lowercase().orEmpty()
         val firstSeg = parsed.pathSegments.firstOrNull()?.trim().orEmpty()
         if (parsed.scheme == "kwhale" && firstSeg.isNotBlank()) {
@@ -672,14 +672,15 @@ fun KwhaleRoot(
         }
     }
 
-    if (showLyrics && playerState.current != null) {
+    val lyricsTrack = playerState.current
+    if (showLyrics && lyricsTrack != null) {
         ModalBottomSheet(
             onDismissRequest = { showLyrics = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             LyricsSheet(
                 app = app,
-                track = playerState.current!!,
+                track = lyricsTrack,
                 positionMs = playerState.positionMs,
                 onDismiss = { showLyrics = false },
             )
@@ -994,7 +995,7 @@ private fun AddToPlaylistSheet(
         loading = true
         loadError = null
         scope.launch {
-            runCatching { app.api.playlists(limit = 100).items }
+            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.playlists(limit = 100).items }
                 .onSuccess {
                     playlists = it
                     loading = false
@@ -1066,7 +1067,7 @@ private fun AddToPlaylistSheet(
                                 saving = true
                                 actionError = null
                                 scope.launch {
-                                    runCatching { app.api.addPlaylistTracks(playlist.id, listOf(track.id)) }
+                                    org.dueattendant149.kwhale.util.suspendRunCatching { app.api.addPlaylistTracks(playlist.id, listOf(track.id)) }
                                         .onSuccess {
                                             app.events.playlistAdd(track.toUi(app.api), playlist.id, "track_menu")
                                             saving = false
@@ -1125,7 +1126,7 @@ private fun AddToPlaylistSheet(
                             saving = true
                             actionError = null
                             scope.launch {
-                                runCatching {
+                                org.dueattendant149.kwhale.util.suspendRunCatching {
                                     val created = app.api.createPlaylist(
                                         org.dueattendant149.kwhale.network.model.PlaylistCreate(name),
                                     )

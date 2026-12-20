@@ -41,6 +41,8 @@ import org.dueattendant149.kwhale.network.model.Session
 import org.dueattendant149.kwhale.network.model.ShareCreateRequest
 import org.dueattendant149.kwhale.network.model.ShareKind
 import org.dueattendant149.kwhale.network.model.ShareLink
+import org.dueattendant149.kwhale.network.model.ShuffleRequest
+import org.dueattendant149.kwhale.network.model.ShuffleResponse
 import org.dueattendant149.kwhale.network.model.Suggestions
 import org.dueattendant149.kwhale.network.model.Track
 import org.dueattendant149.kwhale.network.model.TrackInfo
@@ -380,6 +382,19 @@ class KwhaleApi(
         )
     }
 
+    suspend fun smartShuffle(
+        trackIds: List<String>,
+        seedTrackId: String? = null,
+        seed: Int? = null,
+    ): ShuffleResponse = client.post(
+        "/recommendations/shuffle",
+        json.encodeToString(
+            ShuffleRequest.serializer(),
+            ShuffleRequest(trackIds = trackIds, seedTrackId = seedTrackId, seed = seed),
+        ),
+        ShuffleResponse.serializer(),
+    )
+
     // ---- mixes ------------------------------------------------------------
 
     suspend fun mixes(
@@ -478,16 +493,41 @@ class KwhaleApi(
 
     // ---- media ------------------------------------------------------------
 
-    fun streamUrl(trackId: String): String = config.url("/tracks/$trackId/stream")
-    fun downloadUrl(trackId: String): String = config.url("/tracks/$trackId/download")
+    fun streamUrl(trackId: String, quality: String = "original"): String =
+        when (quality.lowercase()) {
+            "high", "normal", "low" -> config.url("/tracks/$trackId/stream/${quality.lowercase()}")
+            else -> config.url("/tracks/$trackId/stream")
+        }
+
+    fun downloadUrl(trackId: String, quality: String = "original"): String {
+        val q = quality.lowercase()
+        return if (q in setOf("high", "normal", "low")) {
+            config.url("/tracks/$trackId/download?quality=$q")
+        } else {
+            config.url("/tracks/$trackId/download")
+        }
+    }
+
     fun imageUrl(imageId: String, size: String = "lg"): String =
         config.url("/images/$imageId?size=$size")
+
+    fun newImageHttpClientBuilder(): okhttp3.OkHttpClient.Builder = client.imageClientBuilder()
 
     suspend fun downloadTrack(
         trackId: String,
         destination: java.io.File,
         onProgress: (downloaded: Long, total: Long?) -> Unit = { _, _ -> },
-    ) = client.download("/tracks/$trackId/download", destination, onProgress)
+        quality: String = "original",
+    ) = client.download(
+        "/tracks/$trackId/download",
+        destination,
+        onProgress,
+        query = if (quality.lowercase() in setOf("high", "normal", "low")) {
+            mapOf("quality" to quality.lowercase())
+        } else {
+            emptyMap()
+        },
+    )
 
     private fun query(cursor: String?, limit: Int?): Map<String, String?> =
         mapOf("cursor" to cursor, "limit" to limit?.toString())

@@ -112,24 +112,10 @@ private fun ArtistTracks(
     val scope = rememberCoroutineScope()
     val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
 
-    LaunchedEffect(artistId) {
-        runCatching { app.api.syncArtist(artistId) }
-        repeat(8) {
-            delay(1500)
-            val state = runCatching { app.api.artistSyncStatus(artistId) }.getOrNull()
-                ?: return@LaunchedEffect
-            if (state.status == "done") {
-                refreshKey++
-                return@LaunchedEffect
-            }
-            if (state.status == "failed" || state.status == "unavailable") return@LaunchedEffect
-        }
-    }
-
     LaunchedEffect(artistId, refreshKey) {
         loading = items.isEmpty()
         error = null
-        runCatching { app.api.artistTracks(artistId, limit = 50) }
+        org.dueattendant149.kwhale.util.suspendRunCatching { app.api.artistTracks(artistId, limit = 50) }
             .onSuccess {
                 items = it.items
                 next = it.nextCursor
@@ -253,24 +239,10 @@ private fun ArtistAlbums(
     val gridState = rememberLazyGridState()
     val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
 
-    LaunchedEffect(artistId) {
-        runCatching { app.api.syncArtist(artistId) }
-        repeat(8) {
-            delay(1500)
-            val state = runCatching { app.api.artistSyncStatus(artistId) }.getOrNull()
-                ?: return@LaunchedEffect
-            if (state.status == "done") {
-                refreshKey++
-                return@LaunchedEffect
-            }
-            if (state.status == "failed" || state.status == "unavailable") return@LaunchedEffect
-        }
-    }
-
     LaunchedEffect(artistId, refreshKey) {
         loading = items.isEmpty()
         error = null
-        runCatching { app.api.artistAlbums(artistId, limit = 50) }
+        org.dueattendant149.kwhale.util.suspendRunCatching { app.api.artistAlbums(artistId, limit = 50) }
             .onSuccess {
                 items = it.items
                 next = it.nextCursor

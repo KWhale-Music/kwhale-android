@@ -109,7 +109,10 @@ class QueuePlanner(
         }
 
         if (shuffleEnabled) {
-            val remaining = freshBase.filterIndexed { idx, _ -> idx != resolvedStart }.shuffled(random)
+            val remaining = smartLocalShuffle(
+                freshBase.filterIndexed { idx, _ -> idx != resolvedStart },
+                anchor = startEntry.track,
+            )
             activeEntries = buildList(1 + preservedUpNext.size + remaining.size) {
                 add(startEntry)
                 addAll(preservedUpNext)
@@ -173,7 +176,10 @@ class QueuePlanner(
                 add(curEntry.uid)
                 upcomingUpNext.forEach { add(it.uid) }
             }
-            val shuffledTail = baseEntries.filter { it.uid !in pinnedUids }.shuffled(random)
+            val shuffledTail = smartLocalShuffle(
+                baseEntries.filter { it.uid !in pinnedUids },
+                anchor = curEntry.track,
+            )
             val after = upcomingUpNext + shuffledTail
             activeEntries = listOf(curEntry) + after
             currentIndex = 0
@@ -203,6 +209,96 @@ class QueuePlanner(
             )
         }
     }
+
+    /**
+     * Seamlessly reorders only the upcoming non-`upNext` tail after [currentIndex]
+     * using server Smart Shuffle order (preserving exact multiset, never dropping tracks).
+     */
+    fun applySmartOrder(orderedRemoteIds: List<String>): QueuePatch? {
+        if (!shuffleEnabled || activeEntries.isEmpty() || orderedRemoteIds.isEmpty()) return null
+        val oldIdx = currentIndex.coerceIn(0, activeEntries.lastIndex)
+        if (oldIdx >= activeEntries.lastIndex) return null
+        val curEntry = activeEntries[oldIdx]
+        val tail = activeEntries.subList(oldIdx + 1, activeEntries.size)
+        val upNext = tail.filter { it.upNext }
+        val flexible = tail.filterNot { it.upNext }
+        if (flexible.size <= 1) return null
+
+        val buckets = LinkedHashMap<String, ArrayDeque<QueueEntry>>()
+        val noRemote = ArrayDeque<QueueEntry>()
+        for (entry in flexible) {
+            val rid = entry.track.remoteId?.takeIf { it.isNotBlank() }
+            if (rid != null) {
+                buckets.getOrPut(rid) { ArrayDeque() }.addLast(entry)
+            } else {
+                noRemote.addLast(entry)
+            }
+        }
+        val reordered = ArrayList<QueueEntry>(flexible.size)
+        for (rid in orderedRemoteIds) {
+            buckets[rid]?.removeFirstOrNull()?.let(reordered::add)
+        }
+        for (dq in buckets.values) {
+            while (dq.isNotEmpty()) reordered.add(dq.removeFirst())
+        }
+        while (noRemote.isNotEmpty()) reordered.add(noRemote.removeFirst())
+
+        val after = upNext + reordered
+        activeEntries = activeEntries.subList(0, oldIdx) + curEntry + after
+        return QueuePatch(
+            oldCurrentIndex = oldIdx,
+            beforeCurrent = activeEntries.subList(0, oldIdx).map { it.track },
+            afterCurrent = after.map { it.track },
+            newCurrentIndex = oldIdx,
+        )
+    }
+
+    /**
+     * Instant offline smart shuffle: shuffles uniformly then spaces same artist
+     * and album apart across the whole queue without dropping or duplicating entries.
+     */
+    private fun smartLocalShuffle(
+        entries: List<QueueEntry>,
+        anchor: Track? = null,
+    ): List<QueueEntry> {
+        if (entries.size <= 2) return entries.shuffled(random)
+        val pool = entries.shuffled(random).toMutableList()
+        val ordered = ArrayList<QueueEntry>(pool.size)
+        var prevArtists = artistKeys(anchor)
+        var prevPrevArtists = emptySet<String>()
+        var prevAlbum = albumKey(anchor)
+
+        while (pool.isNotEmpty()) {
+            val scanLimit = minOf(pool.size, 25)
+            var pickIdx = 0
+            for (i in 0 until scanLimit) {
+                val cand = pool[i].track
+                val ca = artistKeys(cand)
+                val calb = albumKey(cand)
+                val artistClash = ca.isNotEmpty() && ((ca intersect prevArtists).isNotEmpty() || (ca intersect prevPrevArtists).isNotEmpty())
+                val albumClash = calb != null && calb == prevAlbum
+                if (!artistClash && !albumClash) {
+                    pickIdx = i
+                    break
+                }
+            }
+            val chosen = pool.removeAt(pickIdx)
+            ordered.add(chosen)
+            prevPrevArtists = prevArtists
+            prevArtists = artistKeys(chosen.track)
+            prevAlbum = albumKey(chosen.track)
+        }
+        return ordered
+    }
+
+    private fun artistKeys(track: Track?): Set<String> {
+        if (track == null) return emptySet()
+        val list = track.artists.ifEmpty { listOf(track.artist) }
+        return list.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    private fun albumKey(track: Track?): String? =
+        track?.album?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 
     fun toggleShuffle(): QueuePatch? = setShuffle(!shuffleEnabled)
 

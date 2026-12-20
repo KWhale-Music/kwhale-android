@@ -78,6 +78,13 @@ fun SettingsScreen(
     val showAccount = remember { mutableStateOf(false) }
     val settings = app.settings
     var prefetchEnabled by remember { mutableStateOf(settings.prefetchEnabled) }
+    var smartShuffleEnabled by remember { mutableStateOf(settings.smartShuffleEnabled) }
+    var streamQuality by remember { mutableStateOf(settings.streamQuality) }
+    var downloadQuality by remember { mutableStateOf(settings.downloadQuality) }
+    var cacheLimitMb by remember { mutableStateOf(settings.cacheLimitMb) }
+    var showStreamQualityDialog by remember { mutableStateOf(false) }
+    var showDownloadQualityDialog by remember { mutableStateOf(false) }
+    var showCacheLimitDialog by remember { mutableStateOf(false) }
     var persistShuffleRepeat by remember { mutableStateOf(settings.persistShuffleRepeat) }
     var preserveUpNext by remember { mutableStateOf(settings.preserveUpNextOnQueueReplace) }
     var previousRestarts by remember { mutableStateOf(settings.previousRestartsTrack) }
@@ -142,6 +149,15 @@ fun SettingsScreen(
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SettingsSectionLabel("Воспроизведение и очередь")
             SettingsToggleRow(
+                title = "Умное перемешивание",
+                subtitle = "Учитывать вкусы и разносить одного артиста и альбом в очереди",
+                checked = smartShuffleEnabled,
+                onCheckedChange = {
+                    smartShuffleEnabled = it
+                    settings.smartShuffleEnabled = it
+                },
+            )
+            SettingsToggleRow(
                 title = "Сохранять перемешивание и повтор",
                 subtitle = "Восстанавливать выбранные режимы после перезапуска",
                 checked = persistShuffleRepeat,
@@ -197,6 +213,32 @@ fun SettingsScreen(
             )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SettingsSectionLabel("Офлайн и кэш")
+            SettingsRow(
+                title = "Качество стриминга",
+                subtitle = when (streamQuality) {
+                    "AUTO" -> "Авто (Opus 160k, ниже при слабой сети)"
+                    "HIGH" -> "Opus 160 kbps"
+                    "NORMAL" -> "Opus 96 kbps"
+                    "LOW" -> "Opus 64 kbps"
+                    else -> "Оригинал"
+                },
+                icon = Icons.Rounded.PlayCircle,
+            ) { showStreamQualityDialog = true }
+            SettingsRow(
+                title = "Качество загрузок",
+                subtitle = when (downloadQuality) {
+                    "HIGH" -> "Opus 160 kbps"
+                    "NORMAL" -> "Opus 96 kbps"
+                    "LOW" -> "Opus 64 kbps"
+                    else -> "Оригинал"
+                },
+                icon = Icons.Rounded.CloudDownload,
+            ) { showDownloadQualityDialog = true }
+            SettingsRow(
+                title = "Лимит кэша",
+                subtitle = if (cacheLimitMb <= 0) "Отключён" else "$cacheLimitMb МБ (автоограничение ≤15% свободного места)",
+                icon = Icons.Rounded.PlayCircle,
+            ) { showCacheLimitDialog = true }
             SettingsRow("Загрузки", icon = Icons.Rounded.CloudDownload, onClick = onDownloads)
             SettingsToggleRow(
                 title = "Автоскачивание лайков",
@@ -219,7 +261,7 @@ fun SettingsScreen(
             )
             SettingsToggleRow(
                 title = "Предзагрузка очереди",
-                subtitle = "5 треков вперёд. Wi-Fi — целиком, мобильная сеть — 4 МБ на трек",
+                subtitle = "2–3 следующих трека: первые 10–15 секунд в целевом качестве",
                 checked = prefetchEnabled,
                 onCheckedChange = {
                     prefetchEnabled = it
@@ -280,15 +322,15 @@ fun SettingsScreen(
     }
 
     if (showCache.value) {
-        val playbackCache = remember { PlaybackCache.get(context) }
+        val playbackCache = remember { PlaybackCache.get(context, settings.cacheLimitMb) }
         AlertDialog(
             onDismissRequest = { showCache.value = false },
             title = { Text("Кэш воспроизведения") },
             text = {
                 Text(
                     "${playbackCache.usedMb} МБ из ${playbackCache.maxMb} МБ.\n\n" +
-                        "Сюда попадают следующие 5 треков очереди и уже прослушанное. " +
-                        "Ручные загрузки здесь не лежат и не удаляются.",
+                        "Сюда попадают первые 10–15 секунд следующих треков и уже прослушанное. " +
+                        "Ручные загрузки здесь не дублируются и не удаляются.",
                 )
             },
             confirmButton = {
@@ -304,6 +346,102 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCache.value = false }) { Text("Закрыть") }
+            },
+        )
+    }
+
+    if (showStreamQualityDialog) {
+        val options = listOf(
+            "AUTO" to "Авто (Opus 160k → ниже при медленной сети)",
+            "HIGH" to "Opus 160 kbps",
+            "NORMAL" to "Opus 96 kbps",
+            "LOW" to "Opus 64 kbps",
+            "ORIGINAL" to "Оригинал (FLAC / исходник)",
+        )
+        AlertDialog(
+            onDismissRequest = { showStreamQualityDialog = false },
+            title = { Text("Качество стриминга") },
+            text = {
+                Column {
+                    options.forEach { (key, label) ->
+                        ListItem(
+                            headlineContent = { Text(label) },
+                            colors = ListItemDefaults.colors(
+                                containerColor = if (streamQuality == key) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else Color.Transparent,
+                            ),
+                            modifier = Modifier.clickable {
+                                streamQuality = key
+                                settings.streamQuality = key
+                                showStreamQualityDialog = false
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStreamQualityDialog = false }) { Text("Закрыть") }
+            },
+        )
+    }
+
+    if (showDownloadQualityDialog) {
+        val options = listOf(
+            "HIGH" to "Opus 160 kbps (рекомендуется)",
+            "NORMAL" to "Opus 96 kbps",
+            "LOW" to "Opus 64 kbps",
+            "ORIGINAL" to "Оригинал",
+        )
+        AlertDialog(
+            onDismissRequest = { showDownloadQualityDialog = false },
+            title = { Text("Качество загрузок") },
+            text = {
+                Column {
+                    options.forEach { (key, label) ->
+                        ListItem(
+                            headlineContent = { Text(label) },
+                            colors = ListItemDefaults.colors(
+                                containerColor = if (downloadQuality == key) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else Color.Transparent,
+                            ),
+                            modifier = Modifier.clickable {
+                                downloadQuality = key
+                                settings.downloadQuality = key
+                                showDownloadQualityDialog = false
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDownloadQualityDialog = false }) { Text("Закрыть") }
+            },
+        )
+    }
+
+    if (showCacheLimitDialog) {
+        val options = listOf(512, 1024, 2048, 4096, 8192, 0)
+        AlertDialog(
+            onDismissRequest = { showCacheLimitDialog = false },
+            title = { Text("Лимит кэша") },
+            text = {
+                Column {
+                    options.forEach { mb ->
+                        val label = if (mb <= 0) "Отключить кэш" else "$mb МБ"
+                        ListItem(
+                            headlineContent = { Text(label) },
+                            colors = ListItemDefaults.colors(
+                                containerColor = if (cacheLimitMb == mb) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else Color.Transparent,
+                            ),
+                            modifier = Modifier.clickable {
+                                cacheLimitMb = mb
+                                settings.cacheLimitMb = mb
+                                showCacheLimitDialog = false
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCacheLimitDialog = false }) { Text("Закрыть") }
             },
         )
     }

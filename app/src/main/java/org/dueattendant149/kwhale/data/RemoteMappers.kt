@@ -20,6 +20,16 @@ internal fun String.stableId(): Long = toLongOrNull() ?: hashCode().toLong()
 private fun imageIdOrNull(id: String?): String? =
     id?.takeIf { it.isNotBlank() && it != "placeholder" }
 
+/** Rewrite a server /images/{id}?size=lg URL to a smaller thumbnail size for lists/mini-player. */
+internal fun String?.asSmallCover(): String? =
+    this?.let { url ->
+        if (url.contains("/images/") && url.contains("size=lg")) {
+            url.replace("size=lg", "size=sm")
+        } else {
+            url
+        }
+    }
+
 internal fun ApiTrack.toUi(api: KwhaleApi, isOfflineCached: Boolean = false): Track = Track(
     id = id.stableId(),
     title = title,
@@ -52,7 +62,7 @@ internal fun ApiAlbum.toUi(api: KwhaleApi): Album = Album(
     artistId = artists.firstOrNull()?.id?.stableId() ?: 0L,
     artistName = artists.joinToString(", ") { it.name }.ifBlank { "Неизвестный артист" },
     year = year,
-    coverUrl = cover?.let { api.imageUrl(it.id) },
+    coverUrl = imageIdOrNull(cover?.id)?.let { api.imageUrl(it, "sm") },
     trackIds = tracks.map { it.id.stableId() },
     remoteId = id,
 )
@@ -61,7 +71,7 @@ internal fun ApiArtist.toUi(api: KwhaleApi): Artist = Artist(
     id = id.stableId(),
     name = name,
     genre = genres.firstOrNull()?.name,
-    coverUrl = avatar?.let { api.imageUrl(it.id) },
+    coverUrl = imageIdOrNull(avatar?.id)?.let { api.imageUrl(it, "sm") },
     albumIds = albums.map { it.id.stableId() },
     topTrackIds = topTracks.map { it.id.stableId() },
     remoteId = id,
@@ -73,7 +83,7 @@ internal fun ApiPlaylist.toUi(api: KwhaleApi): Playlist = Playlist(
     description = description,
     ownerName = owner?.displayName ?: "Вы",
     isSystem = isSystem,
-    coverUrl = cover?.let { api.imageUrl(it.id) },
+    coverUrl = imageIdOrNull(cover?.id)?.let { api.imageUrl(it, "sm") },
     trackIds = tracks.map { it.id.stableId() },
     visibility = when (visibility) {
         "public" -> Visibility.PUBLIC

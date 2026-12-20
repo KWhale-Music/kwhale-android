@@ -283,12 +283,21 @@ paths:
           in: query
           required: false
           schema: { type: boolean, default: false }
+        - name: quality
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [original, high, normal, low]
+            default: original
+          description: Рабочий профиль WebM Opus (high=160k, normal=96k, low=64k) или оригинал. Для кэширования за Edge предпочтительнее путь /tracks/{trackId}/stream/{quality}.
       responses:
         '200':
           description: Аудио
           headers:
             Accept-Ranges: { schema: { type: string, example: bytes } }
             Cache-Control: { schema: { type: string, example: private, max-age=3600 } }
+            X-Audio-Representation: { schema: { type: string, example: original } }
           content:
             audio/mpeg:
               schema: { type: string, format: binary }
@@ -297,6 +306,8 @@ paths:
             audio/ogg:
               schema: { type: string, format: binary }
             audio/flac:
+              schema: { type: string, format: binary }
+            audio/webm:
               schema: { type: string, format: binary }
         '206':
           description: Частичное содержимое (Range)
@@ -309,6 +320,9 @@ paths:
               schema: { type: string, format: binary }
             audio/flac:
               schema: { type: string, format: binary }
+            audio/webm:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
     head:
       tags: [Tracks]
@@ -332,9 +346,100 @@ paths:
           in: query
           required: false
           schema: { type: boolean, default: false }
+        - name: quality
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [original, high, normal, low]
+            default: original
       responses:
         '200': { description: Заголовки полного потока }
         '206': { description: Заголовки Range-среза }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tracks/{trackId}/stream/{quality}:
+    get:
+      tags: [Tracks]
+      operationId: streamTrackQuality
+      summary: Аудиопоток WebM Opus по отдельному пути (безопасно для path-keyed slice-кэша Edge).
+      parameters:
+        - { $ref: '#/components/parameters/TrackId' }
+        - name: quality
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [high, normal, low]
+        - name: Range
+          in: header
+          required: false
+          schema: { type: string, example: bytes=0-1023 }
+        - name: exp
+          in: query
+          required: false
+          schema: { type: integer }
+        - name: sig
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: Аудиопоток WebM Opus (или оригинал для remote-only треков)
+          headers:
+            Accept-Ranges: { schema: { type: string, example: bytes } }
+            X-Audio-Representation: { schema: { type: string, example: opus160 } }
+          content:
+            audio/webm:
+              schema: { type: string, format: binary }
+            audio/mpeg:
+              schema: { type: string, format: binary }
+            audio/mp4:
+              schema: { type: string, format: binary }
+            audio/flac:
+              schema: { type: string, format: binary }
+        '206':
+          description: Частичное содержимое (Range)
+          content:
+            audio/webm:
+              schema: { type: string, format: binary }
+            audio/mpeg:
+              schema: { type: string, format: binary }
+            audio/mp4:
+              schema: { type: string, format: binary }
+            audio/flac:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    head:
+      tags: [Tracks]
+      operationId: headTrackStreamQuality
+      summary: Заголовки и размер аудиопотока WebM Opus без передачи тела.
+      parameters:
+        - { $ref: '#/components/parameters/TrackId' }
+        - name: quality
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [high, normal, low]
+        - name: Range
+          in: header
+          required: false
+          schema: { type: string, example: bytes=0-1023 }
+        - name: exp
+          in: query
+          required: false
+          schema: { type: integer }
+        - name: sig
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        '200': { description: Заголовки полного потока }
+        '206': { description: Заголовки Range-среза }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /tracks/{trackId}/stream-link:
@@ -360,16 +465,27 @@ paths:
     get:
       tags: [Tracks]
       operationId: downloadTrack
-      summary: Скачивание аудио. Тот же origin, всегда байты файла.
+      summary: Скачивание аудио. Тот же origin, всегда байты файла (оригинал или WebM Opus).
       parameters:
         - { $ref: '#/components/parameters/TrackId' }
+        - name: quality
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [original, high, normal, low]
+            default: original
       responses:
         '200':
           description: Файл
           headers:
             Content-Disposition:
-              schema: { type: string, example: attachment; filename="track.mp3" }
+              schema: { type: string, example: attachment; filename="track.webm" }
+            X-Audio-Representation:
+              schema: { type: string, example: opus160 }
           content:
+            audio/webm:
+              schema: { type: string, format: binary }
             audio/mpeg:
               schema: { type: string, format: binary }
             audio/mp4:
@@ -378,6 +494,7 @@ paths:
               schema: { type: string, format: binary }
             audio/flac:
               schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /tracks/{trackId}/info:
@@ -991,6 +1108,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/GenresResponse' }
 
+  /recommendations/shuffle:
+    post:
+      tags: [Recommendations]
+      operationId: smartShuffle
+      summary: Умное перемешивание очереди по вкусам пользователя и дистанции по артистам/альбомам.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ShuffleRequest' }
+      responses:
+        '200':
+          description: Перемешанный список идентификаторов (мультимножество сохранено)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShuffleResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
   /recommendations/onboarding:
     get:
       tags: [Recommendations]
@@ -1138,6 +1273,8 @@ paths:
             Cache-Control: { schema: { type: string, example: public, max-age=31536000, immutable } }
             ETag: { schema: { type: string } }
           content:
+            image/avif:
+              schema: { type: string, format: binary }
             image/webp:
               schema: { type: string, format: binary }
             image/jpeg:
@@ -2090,3 +2227,23 @@ components:
         path: { type: string }
         exp: { type: integer }
         sig: { type: string }
+
+    ShuffleRequest:
+      type: object
+      required: [trackIds]
+      properties:
+        trackIds:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items: { type: string }
+        seedTrackId: { type: string, nullable: true }
+        seed: { type: integer, nullable: true }
+
+    ShuffleResponse:
+      type: object
+      required: [trackIds]
+      properties:
+        trackIds:
+          type: array
+          items: { type: string }

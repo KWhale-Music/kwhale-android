@@ -77,6 +77,9 @@ class KwhaleApp : Application() {
 
     val searchSession: SearchSession = SearchSession()
 
+    /** Session-scoped dedup set so Home carousel impressions emit once per app session. */
+    val seenMixImpressions: MutableSet<String> = mutableSetOf()
+
     val updater: AppUpdater by lazy {
         AppUpdater(
             fetchLatest = { api.appReleaseLatest() },
@@ -90,6 +93,13 @@ class KwhaleApp : Application() {
         private set
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN && ::events.isInitialized) {
+            events.flushNow()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -106,7 +116,7 @@ class KwhaleApp : Application() {
         )
         cache.onLibraryInvalidated = { library.markStale() }
         cache.onCollectionsInvalidated = { library.markCollectionsStale() }
-        player = Media3Player(this, appScope, downloads, events, settings)
+        player = Media3Player(this, appScope, downloads, events, settings, apiProvider = { api })
         downloadObserver = DownloadObserver(downloads, downloadQueue, appScope)
         reactions = TrackReactionStore(
             gateway = ApiReactionGateway(apiProvider = { api }, eventsProvider = { events }),
@@ -167,8 +177,35 @@ class KwhaleApp : Application() {
         Coil.setImageLoader(
             ImageLoader.Builder(this)
                 .okHttpClient {
-                    OkHttpClient.Builder()
-                        .addInterceptor(HostPolicyInterceptor(api.config.baseHost))
+                    val negCooldown = java.util.Collections.synchronizedMap(
+                        object : LinkedHashMap<String, Long>(128, 0.75f, true) {
+                            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+                                size > 512
+                        },
+                    )
+                    api.newImageHttpClientBuilder()
+                        .addInterceptor { chain ->
+                            val req = chain.request()
+                            val urlKey = req.url.toString()
+                            val now = System.currentTimeMillis()
+                            val blockedUntil = negCooldown[urlKey]
+                            if (blockedUntil != null && blockedUntil > now) {
+                                return@addInterceptor okhttp3.Response.Builder()
+                                    .request(req)
+                                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                                    .code(502)
+                                    .message("Cover negative cooldown")
+                                    .body(okhttp3.ResponseBody.create(null, ByteArray(0)))
+                                    .build()
+                            }
+                            val resp = chain.proceed(req)
+                            if (resp.code == 404 || resp.code == 502) {
+                                negCooldown[urlKey] = now + 120_000L
+                            } else if (resp.isSuccessful) {
+                                negCooldown.remove(urlKey)
+                            }
+                            resp
+                        }
                         .build()
                 }
                 .diskCache {

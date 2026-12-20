@@ -26,20 +26,25 @@ offline downloads, a home-screen widget and share links that open directly in th
 ## Features
 
 - **Material 3 throughout** — dynamic colors (Monet), pure-black AMOLED, 129 accents,
-  dark / light / system themes.
+  dark / light / system themes, M3 Expressive `LoadingIndicator`, deterministic Compose Canvas
+  procedural cover art fallback, and native API 31+ AVIF cover support.
 - **Playback** — AndroidX Media3 `MediaSessionService`: background, notification shade
   (with quick like action), lock-screen controls, smooth `HorizontalPager` + `graphicsLayer`
-  swipe navigation between tracks, queue, lyrics, and one-shot `X-Bypass-Edge` retry.
+  swipe navigation between tracks, queue, lyrics, Smart Shuffle (`/v1/recommendations/shuffle`
+  with instant offline fallback), WebM Opus streaming/cache quality (`AUTO` / `high` / `normal` /
+  `low` / `original`), 10–15s head prefetch (3 tracks ahead), and one-shot `X-Bypass-Edge` retry.
 - **Sync & offline downloads** — lightweight diff-sync via `/v1/library/revision`, WorkManager
-  offline downloads whose local playback survives server URL changes (keyed by remote ID).
+  offline downloads (including «Download all» with Opus format picker) whose local playback
+  survives server URL changes (keyed by remote ID).
 - **Profile & updates** — in-app profile editing (`displayName`, `email`, password change) and
   same-origin APK updater (`/v1/app-release/*`).
 - **Widget** — a Glance mini-player that follows the M3 theme.
 - **Sharing** — share tracks/albums/artists, `kwhale://track|album|artist|share` deep links,
   incoming-track bottom sheet.
 - **Security** — single-origin API client (`HostPolicyInterceptor` blocks third-party hosts),
-  Bearer JWT with refresh-on-401 that survives network blips, tokens in
-  `EncryptedSharedPreferences`, cleartext only for loopback / debug builds.
+  Bearer JWT with refresh-on-401 that survives network blips, tokens in canonical plain
+  `SharedPreferences` (with `EncryptedSharedPreferences` fallback for Keystore reliability),
+  cleartext only for loopback / debug builds.
 
 ## Screenshots
 

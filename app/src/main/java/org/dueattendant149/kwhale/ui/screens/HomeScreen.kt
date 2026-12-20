@@ -110,18 +110,18 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(reload) {
-        if (reload == 0 && home != null && app.cache.isFresh(ContentCache.HOME, 30_000)) {
+        if (reload == 0 && home != null && app.cache.isFresh(ContentCache.HOME, 180_000)) {
             loading = false
             refreshing = false
             return@LaunchedEffect
         }
         loading = home == null
         error = null
-        runCatching {
+        org.dueattendant149.kwhale.util.suspendRunCatching {
             coroutineScope {
                 val homeDeferred = async { app.api.home() }
                 val mixesDeferred = async {
-                    runCatching { app.api.mixes(kind = "personal", limit = 20).items }
+                    org.dueattendant149.kwhale.util.suspendRunCatching { app.api.mixes(kind = "personal", limit = 20).items }
                         .getOrDefault(emptyList())
                 }
                 val nextHome = homeDeferred.await()
@@ -166,7 +166,7 @@ fun HomeScreen(
     val moodMixes = mixes.filter { it.kind == "mood" }
     val moreMixes = mixes.filter { it.kind == "genre" || it.kind == "artist" }
 
-    val seenMixImpressions = remember { mutableSetOf<String>() }
+    val seenMixImpressions = app.seenMixImpressions
     LaunchedEffect(mixes) {
         mixes.forEachIndexed { idx, mix ->
             if (seenMixImpressions.add(mix.id)) {
@@ -647,30 +647,10 @@ private fun LazyListScope.TrackItems(
  */
 @Composable
 private fun HomeSkeleton() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = KwhaleSpacing.gutter, vertical = KwhaleSpacing.sm),
+    Box(
+        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ShimmerBox(Modifier.width(150.dp).height(30.dp), RoundedCornerShape(8.dp))
-            Spacer(Modifier.weight(1f))
-            ShimmerBox(Modifier.size(40.dp), CircleShape)
-        }
-        Spacer(Modifier.height(KwhaleSpacing.lg))
-        ShimmerBox(Modifier.width(220.dp).height(26.dp), RoundedCornerShape(8.dp))
-        Spacer(Modifier.height(KwhaleSpacing.lg))
-        ShimmerBox(Modifier.fillMaxWidth().height(150.dp), RoundedCornerShape(20.dp))
-        Spacer(Modifier.height(KwhaleSpacing.xxl))
-        ShimmerBox(Modifier.width(180.dp).height(22.dp), RoundedCornerShape(8.dp))
-        Spacer(Modifier.height(KwhaleSpacing.sm))
-        CardCarouselSkeleton(cardWidth = 260, count = 2)
-        Spacer(Modifier.height(KwhaleSpacing.xl))
-        ShimmerBox(Modifier.width(150.dp).height(22.dp), RoundedCornerShape(8.dp))
-        Spacer(Modifier.height(KwhaleSpacing.sm))
-        TrackRowSkeleton()
-        TrackRowSkeleton()
-        TrackRowSkeleton()
+        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
     }
 }

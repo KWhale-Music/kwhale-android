@@ -72,6 +72,8 @@ fun DownloadsScreen(
     val items = remember(allDownloaded) { allDownloaded.filter { it.file().exists() } }
     val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
     var showClearDialog by remember { mutableStateOf(false) }
+    var showDownloadAllDialog by remember { mutableStateOf(false) }
+    var queueingAll by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -82,6 +84,12 @@ fun DownloadsScreen(
                 }
             },
             actions = {
+                IconButton(
+                    enabled = !queueingAll,
+                    onClick = { showDownloadAllDialog = true },
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = "Скачать всю библиотеку")
+                }
                 if (activeDownloads.isNotEmpty()) {
                     TextButton(onClick = {
                         Downloads.cancelAllPending(context)
@@ -253,6 +261,77 @@ fun DownloadsScreen(
                 }
             }
         }
+    }
+
+    if (showDownloadAllDialog) {
+        val options = listOf(
+            "HIGH" to "Opus 160 kbps (оптимально)",
+            "NORMAL" to "Opus 96 kbps (компактно)",
+            "LOW" to "Opus 64 kbps (минимум места)",
+            "ORIGINAL" to "Оригинал (FLAC / исходник)",
+        )
+        AlertDialog(
+            onDismissRequest = { showDownloadAllDialog = false },
+            title = { Text("Скачать всю библиотеку") },
+            text = {
+                Column {
+                    Text(
+                        "Выберите формат для скачивания всех треков библиотеки:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    options.forEach { (key, label) ->
+                        ListItem(
+                            headlineContent = { Text(label) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier.clickable {
+                                showDownloadAllDialog = false
+                                queueingAll = true
+                                app.settings.downloadQuality = key
+                                scope.launch {
+                                    val result = org.dueattendant149.kwhale.util.suspendRunCatching {
+                                        val collected = mutableListOf<org.dueattendant149.kwhale.network.model.Track>()
+                                        var cursor: String? = null
+                                        do {
+                                            val page = app.api.libraryTracks(cursor = cursor, limit = 100)
+                                            collected.addAll(page.items)
+                                            cursor = page.nextCursor
+                                        } while (!cursor.isNullOrBlank())
+                                        collected
+                                    }
+                                    result.onSuccess { apiTracks ->
+                                        val uiTracks = apiTracks.map { t ->
+                                            with(app.api) {
+                                                Track(
+                                                    id = t.id.toLongOrNull() ?: t.id.hashCode().toLong(),
+                                                    title = t.title,
+                                                    artist = t.artists.joinToString(", ") { it.name }.ifBlank { "Неизвестный артист" },
+                                                    artists = t.artists.map { it.name },
+                                                    album = t.album?.title,
+                                                    durationSec = (t.durationMs / 1000L).toInt(),
+                                                    streamUrl = streamUrl(t.id, key.lowercase()),
+                                                    coverUrl = t.cover?.id?.takeIf { it.isNotBlank() && it != "placeholder" }?.let { imageUrl(it, "sm") },
+                                                    remoteId = t.id,
+                                                    isLiked = t.isLiked,
+                                                )
+                                            }
+                                        }
+                                        Downloads.enqueueAll(context, uiTracks)
+                                        snackbar?.showSnackbar("В очередь добавлено ${uiTracks.size} треков ($key)")
+                                    }.onFailure { err ->
+                                        snackbar?.showSnackbar("Не удалось получить список библиотеки: ${err.message}")
+                                    }
+                                    queueingAll = false
+                                }
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDownloadAllDialog = false }) { Text("Отмена") }
+            },
+        )
     }
 
     if (showClearDialog) {

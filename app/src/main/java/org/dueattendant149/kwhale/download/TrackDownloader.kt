@@ -48,14 +48,20 @@ internal object TrackDownloader {
         val dir = store.downloadsDir(context)
         val tempDest = File(dir, "$safeId.part")
         try {
-            val mime = app.api.downloadTrack(remoteId, tempDest) { downloaded, total ->
-                val percent = if (total != null && total > 0) {
-                    ((downloaded * 100) / total).toInt().coerceIn(0, 100)
-                } else {
-                    0
-                }
-                onProgress(percent)
-            }
+            val reqQuality = app.settings.downloadQuality.lowercase()
+            val mime = app.api.downloadTrack(
+                remoteId,
+                tempDest,
+                onProgress = { downloaded, total ->
+                    val percent = if (total != null && total > 0) {
+                        ((downloaded * 100) / total).toInt().coerceIn(0, 100)
+                    } else {
+                        0
+                    }
+                    onProgress(percent)
+                },
+                quality = reqQuality,
+            )
             val ext = extForMime(mime)
             val finalDest = File(dir, "$safeId.$ext")
             if (finalDest.exists()) finalDest.delete()
@@ -85,6 +91,8 @@ internal object TrackDownloader {
                 bytes = finalDest.length(),
             )
             store.save(saved)
+            // Avoid keeping a duplicate streaming cache entry once permanently downloaded.
+            runCatching { org.dueattendant149.kwhale.player.PlaybackCache.get(context, app.settings.cacheLimitMb).evictTrack(remoteId) }
             return saved
         } catch (t: Throwable) {
             tempDest.delete()
@@ -155,6 +163,8 @@ internal object TrackDownloader {
     }
 
     private fun extForMime(mime: String?): String = when (mime?.substringBefore(";")?.lowercase()) {
+        "audio/webm", "video/webm" -> "webm"
+        "audio/opus" -> "opus"
         "audio/flac", "audio/x-flac" -> "flac"
         "audio/mp4", "audio/m4a", "audio/x-m4a" -> "m4a"
         "audio/ogg", "application/ogg" -> "ogg"

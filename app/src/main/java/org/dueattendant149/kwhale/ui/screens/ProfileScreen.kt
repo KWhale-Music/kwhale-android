@@ -111,7 +111,7 @@ fun ProfileScreen(
         if (uri == null || uploading) return@rememberLauncherForActivityResult
         uploading = true
         scope.launch {
-            runCatching {
+            org.dueattendant149.kwhale.util.suspendRunCatching {
                 uploadAudioTrackFromUri(context, app, uri)
             }.onSuccess {
                 trackCount += 1
@@ -129,16 +129,16 @@ fun ProfileScreen(
             loading = false
             return@LaunchedEffect
         }
-        runCatching { app.api.me() }.onSuccess { me ->
+        org.dueattendant149.kwhale.util.suspendRunCatching { app.api.me() }.onSuccess { me ->
             name = me.displayName
             email = me.email.orEmpty()
             avatar = me.avatar
                 ?.takeIf { it.id.isNotBlank() && it.id != "placeholder" }
                 ?.let { app.api.imageUrl(it.id) }
         }
-        trackCount = runCatching { app.api.libraryTracks(limit = 1).total }.getOrNull() ?: trackCount
-        playlistCount = runCatching { app.api.libraryPlaylists(limit = 1).total }.getOrNull() ?: playlistCount
-        enrichments = runCatching { app.api.enrichments().items }.getOrDefault(enrichments)
+        trackCount = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.libraryTracks(limit = 1).total }.getOrNull() ?: trackCount
+        playlistCount = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.libraryPlaylists(limit = 1).total }.getOrNull() ?: playlistCount
+        enrichments = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.enrichments().items }.getOrDefault(enrichments)
         app.cache.write(
             ContentCache.PROFILE,
             ProfileSnapshot.serializer(),
@@ -228,7 +228,7 @@ fun ProfileScreen(
                     proposal = prop,
                     onConfirm = {
                         scope.launch {
-                            runCatching { app.api.confirmEnrichment(prop.id) }
+                            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.confirmEnrichment(prop.id) }
                                 .onSuccess {
                                     enrichments = enrichments.filterNot { it.id == prop.id }
                                     app.cache.invalidateProfile()
@@ -242,7 +242,7 @@ fun ProfileScreen(
                     },
                     onReject = {
                         scope.launch {
-                            runCatching { app.api.rejectEnrichment(prop.id) }
+                            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.rejectEnrichment(prop.id) }
                                 .onSuccess {
                                     enrichments = enrichments.filterNot { it.id == prop.id }
                                     app.cache.invalidateProfile()
@@ -479,42 +479,10 @@ private fun EnrichmentCard(
 
 @Composable
 private fun ProfileSkeleton() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+    Box(
+        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            ShimmerBox(Modifier.size(88.dp), CircleShape)
-        }
-        Spacer(Modifier.size(12.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            ShimmerBox(Modifier.width(170.dp).height(26.dp))
-        }
-        Spacer(Modifier.size(8.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            ShimmerBox(Modifier.width(210.dp).height(14.dp))
-        }
-        Spacer(Modifier.size(24.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            repeat(3) {
-                ShimmerBox(Modifier.width(72.dp).height(40.dp))
-            }
-        }
-        Spacer(Modifier.size(28.dp))
-        repeat(6) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ShimmerBox(Modifier.size(24.dp), CircleShape)
-                Spacer(Modifier.size(14.dp))
-                ShimmerBox(Modifier.width(150.dp).height(16.dp))
-            }
-        }
+        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
     }
 }

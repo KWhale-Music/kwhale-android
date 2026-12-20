@@ -41,7 +41,27 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean("onboarding_done", false)
         set(value) { prefs.edit().putBoolean("onboarding_done", value).apply() }
 
-    // ── Playback queue prefetch (5 tracks ahead) ────────────────────────
+    // ── Audio quality & smart cache ─────────────────────────────────────
+    var streamQuality: String
+        get() = prefs.getString("stream_quality", "AUTO")?.uppercase()
+            ?.takeIf { it in STREAM_QUALITIES } ?: "AUTO"
+        set(value) { prefs.edit().putString("stream_quality", value.uppercase()).apply() }
+
+    var downloadQuality: String
+        get() = prefs.getString("download_quality", "HIGH")?.uppercase()
+            ?.takeIf { it in DOWNLOAD_QUALITIES } ?: "HIGH"
+        set(value) { prefs.edit().putString("download_quality", value.uppercase()).apply() }
+
+    var cacheLimitMb: Int
+        get() = prefs.getInt("cache_limit_mb", 1024)
+            .takeIf { it in CACHE_LIMIT_OPTIONS_MB } ?: 1024
+        set(value) { prefs.edit().putInt("cache_limit_mb", value).apply() }
+
+    var smartShuffleEnabled: Boolean
+        get() = prefs.getBoolean("smart_shuffle_enabled", true)
+        set(value) { prefs.edit().putBoolean("smart_shuffle_enabled", value).apply() }
+
+    // ── Playback queue prefetch (Spotify-style 10-15s head) ─────────────
     var prefetchEnabled: Boolean
         get() = prefs.getBoolean("prefetch_enabled", true)
         set(value) { prefs.edit().putBoolean("prefetch_enabled", value).apply() }
@@ -93,6 +113,10 @@ class SettingsStore(context: Context) {
         set(value) { prefs.edit().putBoolean("download_wifi_only", value).apply() }
 
     companion object {
+        val STREAM_QUALITIES = setOf("AUTO", "ORIGINAL", "HIGH", "NORMAL", "LOW")
+        val DOWNLOAD_QUALITIES = setOf("HIGH", "NORMAL", "LOW", "ORIGINAL")
+        val CACHE_LIMIT_OPTIONS_MB = setOf(512, 1024, 2048, 4096, 8192, 0)
+
         fun normalizeBaseUrl(raw: String): String =
             org.dueattendant149.kwhale.network.ServerUrl.normalize(raw, BuildConfig.API_BASE_URL)
                 ?: BuildConfig.API_BASE_URL

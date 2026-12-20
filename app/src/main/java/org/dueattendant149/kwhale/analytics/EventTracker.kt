@@ -2,6 +2,8 @@ package org.dueattendant149.kwhale.analytics
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -28,6 +30,8 @@ class EventTracker(
 ) {
     private val pending = CopyOnWriteArrayList<Event>()
     private val flushing = AtomicBoolean(false)
+    private var flushDebounceJob: Job? = null
+    private var diskSaveJob: Job? = null
     private val diskFile: File? = storageDir?.let { File(it, "pending_events.json") }
     private val json = Json {
         ignoreUnknownKeys = true
@@ -197,11 +201,27 @@ class EventTracker(
             startedAt = null
             trackDurationMs = null
         }
-        saveToDiskAsync()
-        flush()
+        saveToDiskDebounced()
+        if (type == "like" || type == "dislike" || pending.size >= FLUSH_BATCH_THRESHOLD) {
+            flush()
+        } else {
+            scheduleFlush()
+        }
     }
 
+    private fun scheduleFlush() {
+        flushDebounceJob?.cancel()
+        flushDebounceJob = scope.launch {
+            delay(FLUSH_DEBOUNCE_MS)
+            flush()
+        }
+    }
+
+    fun flushNow() = flush()
+
     fun flush() {
+        flushDebounceJob?.cancel()
+        flushDebounceJob = null
         if (pending.isEmpty() || api.session() == null) return
         if (!flushing.compareAndSet(false, true)) return
         scope.launch {
@@ -229,9 +249,11 @@ class EventTracker(
         }
     }
 
-    private fun saveToDiskAsync() {
+    private fun saveToDiskDebounced() {
         if (diskFile == null) return
-        scope.launch(Dispatchers.IO) {
+        diskSaveJob?.cancel()
+        diskSaveJob = scope.launch(Dispatchers.IO) {
+            delay(500L)
             saveToDiskSync()
         }
     }
@@ -253,6 +275,8 @@ class EventTracker(
 
     private companion object {
         const val MAX_PENDING = 500
+        const val FLUSH_BATCH_THRESHOLD = 10
+        const val FLUSH_DEBOUNCE_MS = 7_000L
         val VALID_SURFACES = setOf(
             "home",
             "search",

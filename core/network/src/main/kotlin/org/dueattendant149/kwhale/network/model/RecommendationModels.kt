@@ -90,3 +90,15 @@ data class Event(
 data class EventBatch(
     val events: List<Event>,
 )
+
+@Serializable
+data class ShuffleRequest(
+    val trackIds: List<String>,
+    val seedTrackId: String? = null,
+    val seed: Int? = null,
+)
+
+@Serializable
+data class ShuffleResponse(
+    val trackIds: List<String> = emptyList(),
+)

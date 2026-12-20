@@ -43,6 +43,9 @@ class ApiClient(
 
     private val refreshLock = Any()
 
+    /** Shares OkHttp connection pool, timeouts, and HostPolicyInterceptor with Coil. */
+    fun imageClientBuilder(): OkHttpClient.Builder = plainClient.newBuilder()
+
     suspend fun <T> get(
         path: String,
         serializer: KSerializer<T>,
@@ -168,8 +171,9 @@ class ApiClient(
         path: String,
         destination: File,
         onProgress: (downloaded: Long, total: Long?) -> Unit = { _, _ -> },
+        query: Map<String, String?> = emptyMap(),
     ): String? = withContext(Dispatchers.IO) {
-        val request = buildRequest("GET", path, null, emptyMap())
+        val request = buildRequest("GET", path, null, query)
         authenticatedClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw problem(response.code, response.body?.string().orEmpty())

@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
@@ -17,18 +16,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.SettingsStore
 
 /**
- * Warms the next few queue items into [PlaybackCache].
+ * Spotify-style head prefetch for the next 2–3 queue items directly in target quality.
  *
- * On unmetered networks it caches the whole file (capped at 80 MB), on
- * metered networks only the first few seconds. It deliberately does not use a
- * PriorityTaskManager: Media3's PriorityDataSource requires an explicit
- * add()/remove() registration, and without it every open throws
- * PriorityTooLowException before the upstream request (0.1.8 regression).
+ * Waits 2.5s after track start before warming 10–15s of audio per upcoming track.
+ * Deliberately does NOT use PriorityTaskManager (0.1.8 regression).
  */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class QueuePrefetcher(
@@ -67,14 +64,6 @@ class QueuePrefetcher(
         schedule()
     }
 
-    override fun onPlaybackStateChanged(playbackState: Int) {
-        schedule()
-    }
-
-    override fun onIsPlayingChanged(isPlaying: Boolean) {
-        schedule()
-    }
-
     fun release() {
         player.removeListener(this)
         job?.cancel()
@@ -82,8 +71,27 @@ class QueuePrefetcher(
         scope.cancel()
     }
 
+    private fun headLimitBytes(quality: String, offset: Int, unmetered: Boolean): Long =
+        when (quality.lowercase()) {
+            "high" -> when (offset) {
+                0 -> 256L * 1024
+                1 -> 192L * 1024
+                else -> 128L * 1024
+            }
+            "normal" -> when (offset) {
+                0 -> 192L * 1024
+                1 -> 128L * 1024
+                else -> 96L * 1024
+            }
+            "low" -> when (offset) {
+                0 -> 128L * 1024
+                else -> 96L * 1024
+            }
+            else -> if (unmetered && offset == 0) 2L * 1024 * 1024 else 512L * 1024
+        }
+
     private fun schedule() {
-        if (!settings.prefetchEnabled) {
+        if (!settings.prefetchEnabled || settings.cacheLimitMb <= 0) {
             lastWindow = null
             job?.cancel()
             activeWriter?.cancel()
@@ -110,12 +118,16 @@ class QueuePrefetcher(
         job?.cancel()
         activeWriter?.cancel()
         job = scope.launch {
-            for (item in items) {
-                if (!isActive || !settings.prefetchEnabled) break
-                val configuration = item.localConfiguration ?: continue
-                if (configuration.uri.scheme == "file") continue
+            // Debounce rapid skipping before burning network requests.
+            delay(DEBOUNCE_MS)
+            items.forEachIndexed { offset, item ->
+                if (!isActive || !settings.prefetchEnabled || settings.cacheLimitMb <= 0) return@launch
+                val configuration = item.localConfiguration ?: return@forEachIndexed
+                if (configuration.uri.scheme == "file") return@forEachIndexed
                 val key = configuration.customCacheKey ?: item.mediaId
-                val limit = if (unmetered) UNMETERED_CAP_BYTES else METERED_CAP_BYTES
+                val quality = key.substringAfterLast(':', missingDelimiterValue = "high")
+                val limit = headLimitBytes(quality, offset, unmetered)
+                if (limit <= 0L) return@forEachIndexed
                 val dataSpec = DataSpec.Builder()
                     .setUri(configuration.uri)
                     .setKey(key)
@@ -129,9 +141,8 @@ class QueuePrefetcher(
                 )
                 activeWriter = writer
                 try {
-                    Log.i(TAG, "prefetch start $key (cap ${limit / (1024 * 1024)} MB)")
+                    Log.i(TAG, "prefetch head start $key (${limit / 1024} KiB)")
                     writer.cache()
-                    Log.i(TAG, "prefetch done $key")
                 } catch (error: Exception) {
                     if (isActive) Log.w(TAG, "prefetch failed $key: ${error.message}")
                 } finally {
@@ -152,9 +163,8 @@ class QueuePrefetcher(
 
     companion object {
         private const val TAG = "KWhalePrefetch"
-        private const val LOOKAHEAD = 5
-        private const val METERED_CAP_BYTES = 4L * 1024 * 1024
-        private const val UNMETERED_CAP_BYTES = 80L * 1024 * 1024
+        private const val LOOKAHEAD = 3
+        private const val DEBOUNCE_MS = 2_500L
         private const val BUFFER_BYTES = 64 * 1024
     }
 }

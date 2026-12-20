@@ -26,21 +26,26 @@
 ## Возможности
 
 - **Material 3 во всём** — динамические цвета (Monet), чёрный AMOLED, 129 акцентов,
-  тёмная / светлая / системная темы.
+  тёмная / светлая / системная темы, M3 Expressive `LoadingIndicator`, процедурные обложки
+  на Compose Canvas и нативная поддержка AVIF (API 31+).
 - **Воспроизведение** — AndroidX Media3 `MediaSessionService`: фон, шторка уведомлений
   (с быстрым лайком), управление с lock-screen, плавное перелистывание треков через
-  `HorizontalPager` + `graphicsLayer`, очередь, тексты песен и ретрай потока `X-Bypass-Edge`.
+  `HorizontalPager` + `graphicsLayer`, очередь, тексты песен, Smart Shuffle
+  (`/v1/recommendations/shuffle` с мгновенным оффлайн-фолбэком), качество стриминга/кэша
+  WebM Opus (`AUTO` / `high` / `normal` / `low` / `original`), предзагрузка 10–15 с на
+  3 трека вперёд и ретрай потока `X-Bypass-Edge`.
 - **Diff-синк и оффлайн-загрузки** — быстрая инкрементальная синхронизация по `/v1/library/revision`,
-  загрузки на WorkManager (воспроизведение локальных файлов устойчиво к смене URL сервера,
-  так как привязано к remote ID).
+  загрузки на WorkManager (включая «Скачать всё» с выбором Opus-профиля; воспроизведение
+  локальных файлов устойчиво к смене URL сервера, так как привязано к remote ID).
 - **Профиль и автообновление** — редактирование профиля (`displayName`, `email`, смена пароля)
   и in-app обновление APK с того же origin (`/v1/app-release/*`).
 - **Виджет** — мини-плеер на Glance, следующий M3-теме.
 - **Шеринг** — шеринг треков/альбомов/исполнителей, deep links
   `kwhale://track|album|artist|share`, шторка входящего трека.
 - **Безопасность** — single-origin API-клиент (`HostPolicyInterceptor` блокирует сторонние
-  хосты), Bearer JWT с refresh-on-401, переживающим обрывы сети, токены в
-  `EncryptedSharedPreferences`, cleartext только для loopback / debug-сборок.
+  хосты), Bearer JWT с refresh-on-401, переживающим обрывы сети, токены в каноническом
+  `SharedPreferences` (с резервным `EncryptedSharedPreferences` для надёжности Keystore),
+  cleartext только для loopback / debug-сборок.
 
 ## Скриншоты
 

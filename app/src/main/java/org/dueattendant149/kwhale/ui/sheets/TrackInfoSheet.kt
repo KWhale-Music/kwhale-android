@@ -69,7 +69,7 @@ fun TrackInfoSheet(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
             )
             else -> {
-                val data = info!!
+                val data = info ?: return@Column
                 val meta = data.track
                 InfoRow("Название", meta.title)
                 InfoRow("Исполнитель", meta.artists.joinToString(", ") { it.name }.ifBlank { "—" })

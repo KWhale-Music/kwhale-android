@@ -2,6 +2,8 @@ package org.dueattendant149.kwhale.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
@@ -18,6 +20,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +50,7 @@ class Media3Player(
     private val downloads: DownloadStore,
     private val events: EventTracker,
     private val settings: SettingsStore,
+    private val apiProvider: () -> org.dueattendant149.kwhale.network.KwhaleApi? = { null },
 ) {
 
     private val sessionToken = SessionToken(
@@ -77,6 +81,14 @@ class Media3Player(
     private var activePlayStartedElapsedMs: Long? = null
     private var completedForIdx: Int = -1
     private var finalizedForIdx: Int = -1
+    private var smartShuffleJob: Job? = null
+
+    // Auto-quality degradation window (applies to subsequent tracks, never mid-track).
+    @Volatile
+    private var degradedQuality: String? = null
+
+    @Volatile
+    private var degradedUntilElapsedMs: Long = 0L
 
     val activeSurface: String get() = currentSurface
     val activeMixId: String? get() = currentMixId
@@ -119,7 +131,12 @@ class Media3Player(
         lastIndex = index
     }
 
-    private fun finalizeTrack(index: Int, endedNaturally: Boolean, durationHintMs: Long? = null) {
+    private fun finalizeTrack(
+        index: Int,
+        endedNaturally: Boolean,
+        durationHintMs: Long? = null,
+        suppressZeroSkip: Boolean = false,
+    ) {
         if (index == finalizedForIdx || index !in queue.indices) return
         finalizedForIdx = index
         syncListenedClock(false)
@@ -145,6 +162,7 @@ class Media3Player(
                 )
             }
         } else {
+            if (suppressZeroSkip && listened == 0L) return
             val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: listened
             events.skip(
                 track = track,
@@ -184,6 +202,12 @@ class Media3Player(
                 if (track != null && key != null && key != loggedReadyKey) {
                     val elapsed = SystemClock.elapsedRealtime() - playRequestedAt
                     Log.i("KWhalePrefetch", "first-frame ${elapsed}ms (${track.title})")
+                    if (elapsed > 3_000L && settings.streamQuality == "AUTO") {
+                        markNetworkDegraded(severe = elapsed > 7_000L)
+                    } else if (elapsed < 1_000L && isUnmeteredNetwork()) {
+                        degradedQuality = null
+                        degradedUntilElapsedMs = 0L
+                    }
                     loggedReadyKey = key
                 }
             }
@@ -243,6 +267,11 @@ class Media3Player(
                 PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
             )
             if (ctrl != null && key != null && retryableIoError && retriedErrorKey != key) {
+                if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT &&
+                    settings.streamQuality == "AUTO"
+                ) {
+                    markNetworkDegraded(severe = true)
+                }
                 // One quick retry per item: the stream proxy can hit a transient
                 // upstream read error, and the token refresh path may have just
                 // rotated the Authorization header.
@@ -303,7 +332,7 @@ class Media3Player(
         if (tracks.isEmpty()) return
         val previous = controller
         if (!planner.isEmpty && previous != null) {
-            finalizeTrack(previous.currentMediaItemIndex, endedNaturally = false)
+            finalizeTrack(previous.currentMediaItemIndex, endedNaturally = false, suppressZeroSkip = true)
         }
         currentSurface = surface
         currentMixId = mixId?.takeIf { it.isNotBlank() }
@@ -342,6 +371,9 @@ class Media3Player(
         }
         pendingQueue = null
         applyPlannedQueueToController(current)
+        if (planner.shuffleEnabled && settings.smartShuffleEnabled) {
+            requestServerSmartShuffle()
+        }
         if (settings.autoOpenPlayerOnPlay) {
             _autoOpenRequests.tryEmit(Unit)
         }
@@ -582,7 +614,35 @@ class Media3Player(
         if (current != null && patch != null) {
             applyQueuePatch(current, patch)
         }
+        if (enabled && settings.smartShuffleEnabled) {
+            requestServerSmartShuffle()
+        } else {
+            smartShuffleJob?.cancel()
+        }
         publish()
+    }
+
+    private fun requestServerSmartShuffle() {
+        val api = apiProvider() ?: return
+        smartShuffleJob?.cancel()
+        val curIdx = planner.currentIndex
+        val snapTracks = planner.tracks
+        if (curIdx !in snapTracks.indices || curIdx >= snapTracks.lastIndex) return
+        val seedRemoteId = snapTracks[curIdx].remoteId
+        val tailIds = snapTracks.subList(curIdx + 1, snapTracks.size)
+            .mapNotNull { it.remoteId?.takeIf { rid -> rid.isNotBlank() } }
+            .take(2000)
+        if (tailIds.size <= 1) return
+        smartShuffleJob = scope.launch {
+            val resp = org.dueattendant149.kwhale.util.suspendRunCatching {
+                api.smartShuffle(trackIds = tailIds, seedTrackId = seedRemoteId)
+            }.getOrNull() ?: return@launch
+            if (!planner.shuffleEnabled) return@launch
+            val patch = planner.applySmartOrder(resp.trackIds) ?: return@launch
+            val live = controller ?: return@launch
+            applyQueuePatch(live, patch)
+            publish()
+        }
     }
 
     fun toggleShuffle() {
@@ -598,11 +658,6 @@ class Media3Player(
         val current = controller
         if (current != null) {
             current.repeatMode = toPlayerRepeatMode(desiredRepeatMode)
-            if (desiredRepeatMode != RepeatMode.OFF) {
-                queue.getOrNull(current.currentMediaItemIndex)?.let {
-                    events.repeat(it, currentSurface, current.currentPosition.coerceAtLeast(0L), currentMixId)
-                }
-            }
         }
         persistPlaybackModes()
         publish()
@@ -610,10 +665,12 @@ class Media3Player(
 
     fun stop() {
         val current = controller
+        smartShuffleJob?.cancel()
         if (!planner.isEmpty) {
             val idx = current?.currentMediaItemIndex ?: lastIndex
-            finalizeTrack(idx, endedNaturally = false)
+            finalizeTrack(idx, endedNaturally = false, suppressZeroSkip = true)
         }
+        events.flushNow()
         current?.run {
             stop()
             clearMediaItems()
@@ -763,41 +820,97 @@ class Media3Player(
             }
             .build()
 
+        val (resolvedUri, cacheKey) = resolveUriAndCacheKey(track)
         return MediaItem.Builder()
             .setMediaId(track.id.toString())
-            // Key by the stable remote id, so the playback cache survives a
-            // base-URL change and prefetch/playback share the same entry.
-            // The v2 prefix is a one-time cache generation bump: v1 entries
-            // were written before the server verified downloaded content and
-            // can hold another recording's audio under a correct title (the
-            // «body double»/«amy» mixup, 2026-11-18) — they must never play.
-            .setCustomCacheKey("v2:track:${track.remoteId ?: track.id}")
-            .setUri(uriFor(track))
+            // v3 quality-keyed cache entry: avoids mixing FLAC and WebM Opus bytes.
+            .setCustomCacheKey(cacheKey)
+            .setUri(resolvedUri)
             .setMediaMetadata(metadata)
             .build()
     }
 
-    private fun uriFor(track: Track): Uri {
-        // Offline: prefer the downloaded file, keyed by stable remoteId so playback
-        // survives base-URL changes and works in airplane mode. streamUrl matching is
-        // a legacy fallback (O(N)); remoteId lookup is O(1).
-        track.remoteId?.let { rid ->
-            downloads.get(rid)?.let { d ->
-                // A downloaded file whose recorded duration contradicts the track
-                // is a different recording (mislabeled source, 2026-11-18) — never
-                // play it; stream the verified server copy instead. durationSec is
-                // measured at download time (new records), so old records with the
-                // copied metadata duration simply pass through.
+    private fun markNetworkDegraded(severe: Boolean) {
+        degradedQuality = if (severe) "low" else "normal"
+        degradedUntilElapsedMs = SystemClock.elapsedRealtime() + DEGRADE_TTL_MS
+        Log.i("KWhaleQuality", "Auto quality degraded to $degradedQuality for 7m")
+    }
+
+    private fun isUnmeteredNetwork(): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    private fun isOnlineNetwork(): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun targetStreamQuality(): String {
+        val pref = settings.streamQuality.uppercase()
+        if (pref != "AUTO") return pref.lowercase()
+        val now = SystemClock.elapsedRealtime()
+        val degraded = degradedQuality
+        if (degraded != null && now < degradedUntilElapsedMs) {
+            return degraded
+        }
+        degradedQuality = null
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val downKbps = caps?.linkDownstreamBandwidthKbps ?: 0
+        if (caps != null && downKbps in 1..1499) {
+            return "normal"
+        }
+        return "high"
+    }
+
+    private fun resolveUriAndCacheKey(track: Track): Pair<Uri, String> {
+        val rid = track.remoteId
+        val desired = targetStreamQuality()
+        val fallbackStreamUrl = rid?.let { apiProvider()?.streamUrl(it, desired) }
+            ?: track.streamUrl.orEmpty()
+
+        // 1. Permanent local download wins.
+        rid?.let { id ->
+            downloads.get(id)?.let { d ->
                 val mismatch = d.durationSec > 40 && track.durationSec > 40 &&
                     kotlin.math.abs(d.durationSec - track.durationSec) > 30
-                if (!mismatch && d.file().exists()) return d.uri()
+                if (!mismatch && d.file().exists()) {
+                    return d.uri() to PlaybackCache.cacheKey(id, "local")
+                }
             }
         }
-        downloads.localUriFor(track.streamUrl)?.let { return it }
-        return Uri.parse(track.streamUrl.orEmpty())
+        downloads.localUriFor(track.streamUrl)?.let { uri ->
+            return uri to PlaybackCache.cacheKey(rid ?: track.id.toString(), "local")
+        }
+
+        // 2. Local-first cache check (equal/better quality online, any quality offline).
+        if (rid != null && settings.cacheLimitMb > 0) {
+            val cache = PlaybackCache.get(context, settings.cacheLimitMb)
+            val rank = listOf("original", "high", "normal", "low")
+            val desiredIdx = rank.indexOf(desired).coerceAtLeast(0)
+            val preferred = if (isOnlineNetwork()) rank.subList(0, desiredIdx + 1) else rank
+            for (q in preferred) {
+                val key = PlaybackCache.cacheKey(rid, q)
+                if (cache.isFullyCached(key)) {
+                    val url = apiProvider()?.streamUrl(rid, q) ?: fallbackStreamUrl
+                    return Uri.parse(url) to key
+                }
+            }
+        }
+
+        val key = PlaybackCache.cacheKey(rid ?: track.id.toString(), desired)
+        return Uri.parse(fallbackStreamUrl) to key
     }
 
     private companion object {
         const val IPC_MEDIA_ITEM_CHUNK = 250
+        const val DEGRADE_TTL_MS = 7L * 60_000L
     }
 }

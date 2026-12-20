@@ -230,9 +230,7 @@ fun CoverArt(
     contentDescription: String? = null,
 ) {
     val dark = isDarkTheme()
-    val gradient = remember(seed, dark) { KwhaleCoverPalette.gradient(seed, dark) }
     val onGradient = remember(seed, dark) { KwhaleCoverPalette.onGradient(seed, dark) }
-    val initial = remember(seed) { KwhaleCoverPalette.initialOf(seed) }
 
     val semanticsModifier = if (contentDescription != null) {
         Modifier.semantics { this.contentDescription = contentDescription }
@@ -243,10 +241,14 @@ fun CoverArt(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(Brush.linearGradient(gradient))
             .then(semanticsModifier),
         contentAlignment = Alignment.Center,
     ) {
+        org.dueattendant149.kwhale.design.ProceduralCoverArt(
+            seed = seed,
+            dark = dark,
+            modifier = Modifier.matchParentSize(),
+        )
         if (showInitial && !titleText.isNullOrBlank()) {
             BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
                 val density = LocalDensity.current
@@ -288,30 +290,21 @@ fun CoverArt(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        } else if (showInitial && initial.isNotEmpty()) {
-            Text(
-                text = initial,
-                color = onGradient,
-                fontSize = (iconSize * 1.15f).sp,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleLarge,
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = onGradient.copy(alpha = 0.85f),
-                modifier = Modifier.size(iconSize.dp),
-            )
         }
 
         if (!imageUrl.isNullOrBlank()) {
-            // The gradient plate is already painted; AsyncImage simply draws
-            // over it when the bitmap arrives. No subcomposition per row.
+            // Procedural cover is already painted; AsyncImage overlays when decoded.
             val context = androidx.compose.ui.platform.LocalContext.current
-            val request = remember(imageUrl) {
+            val effectiveUrl = remember(imageUrl, iconSize) {
+                if (iconSize <= 48 && imageUrl.contains("/images/") && imageUrl.contains("size=lg")) {
+                    imageUrl.replace("size=lg", "size=sm")
+                } else {
+                    imageUrl
+                }
+            }
+            val request = remember(effectiveUrl) {
                 ImageRequest.Builder(context)
-                    .data(imageUrl)
+                    .data(effectiveUrl)
                     .crossfade(false)
                     .build()
             }

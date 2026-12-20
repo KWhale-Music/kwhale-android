@@ -134,7 +134,7 @@ fun LibraryScreen(
         if (uri == null || uploadingTrack) return@rememberLauncherForActivityResult
         uploadingTrack = true
         scope.launch {
-            runCatching { uploadAudioTrackFromUri(context, app, uri) }
+            org.dueattendant149.kwhale.util.suspendRunCatching { uploadAudioTrackFromUri(context, app, uri) }
                 .onSuccess {
                     snackbar?.showSnackbar("Трек загружен в библиотеку")
                 }
@@ -158,7 +158,7 @@ fun LibraryScreen(
 
     LaunchedEffect(searchExpanded) {
         if (searchExpanded) {
-            runCatching { searchFocus.requestFocus() }
+            org.dueattendant149.kwhale.util.suspendRunCatching { searchFocus.requestFocus() }
         }
     }
 
@@ -647,7 +647,7 @@ fun LibraryScreen(
                         creatingPlaylist = true
                         createError = null
                         scope.launch {
-                            runCatching { app.api.createPlaylist(PlaylistCreate(title = name)) }
+                            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.createPlaylist(PlaylistCreate(title = name)) }
                                 .onSuccess { created ->
                                     app.cache.invalidateCollections()
                                     creatingPlaylist = false
@@ -679,24 +679,10 @@ fun LibraryScreen(
 
 @Composable
 private fun LibrarySkeleton() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+    Box(
+        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ShimmerBox(Modifier.width(150.dp).height(30.dp))
-            Spacer(Modifier.weight(1f))
-            ShimmerBox(Modifier.size(40.dp), CircleShape)
-        }
-        Spacer(Modifier.size(16.dp))
-        ShimmerBox(Modifier.width(140.dp).height(22.dp))
-        Spacer(Modifier.size(10.dp))
-        CardCarouselSkeleton(cardWidth = 140, count = 3)
-        Spacer(Modifier.size(20.dp))
-        ShimmerBox(Modifier.width(170.dp).height(22.dp))
-        Spacer(Modifier.size(10.dp))
-        repeat(6) { TrackRowSkeleton() }
+        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
     }
 }

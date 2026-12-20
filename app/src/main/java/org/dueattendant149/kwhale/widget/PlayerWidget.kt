@@ -272,7 +272,7 @@ class PlayerWidget : GlanceAppWidget() {
         } else {
             withTimeoutOrNull(3_000) {
                 withContext(Dispatchers.IO) {
-                    runCatching {
+                    org.dueattendant149.kwhale.util.suspendRunCatching {
                         val result = Coil.imageLoader(context).execute(
                             ImageRequest.Builder(context)
                                 .data(url)
@@ -280,7 +280,7 @@ class PlayerWidget : GlanceAppWidget() {
                                 .size(COVER_PX)
                                 .build(),
                         )
-                        val drawable = (result as? SuccessResult)?.drawable ?: return@runCatching null
+                        val drawable = (result as? SuccessResult)?.drawable ?: return@suspendRunCatching null
                         drawable.toBitmap(COVER_PX, COVER_PX, Bitmap.Config.ARGB_8888)
                     }.getOrNull()
                 }
@@ -528,7 +528,7 @@ class PlayerWidget : GlanceAppWidget() {
                 )
             }
             if (glanceId != null) {
-                val prefs = runCatching {
+                val prefs = org.dueattendant149.kwhale.util.suspendRunCatching {
                     getAppWidgetState<Preferences>(context, PreferencesGlanceStateDefinition, glanceId)
                 }.getOrNull()
                 if (prefs != null && prefs[KEY_TITLE] != null) {
@@ -552,12 +552,12 @@ class PlayerWidget : GlanceAppWidget() {
 
         suspend fun syncAll(context: Context) {
             val manager = GlanceAppWidgetManager(context)
-            val ids = runCatching { manager.getGlanceIds(PlayerWidget::class.java) }.getOrDefault(emptyList())
+            val ids = org.dueattendant149.kwhale.util.suspendRunCatching { manager.getGlanceIds(PlayerWidget::class.java) }.getOrDefault(emptyList())
             if (ids.isEmpty()) return
             val resolved = resolveWidgetDisplayState(context)
             val widget = PlayerWidget()
             for (gid in ids) {
-                runCatching {
+                org.dueattendant149.kwhale.util.suspendRunCatching {
                     updateAppWidgetState(context, PreferencesGlanceStateDefinition, gid) { prefs ->
                         prefs.toMutablePreferences().apply {
                             this[KEY_TITLE] = resolved.title

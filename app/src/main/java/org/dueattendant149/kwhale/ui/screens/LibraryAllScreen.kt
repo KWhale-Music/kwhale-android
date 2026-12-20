@@ -371,25 +371,10 @@ private fun PlaylistGrid(
 
 @Composable
 private fun LibraryAllSkeleton() {
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ShimmerBox(Modifier.width(100.dp).height(32.dp), RoundedCornerShape(8.dp))
-            ShimmerBox(Modifier.width(110.dp).height(32.dp), RoundedCornerShape(8.dp))
-        }
-        Spacer(Modifier.height(16.dp))
-        repeat(3) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                repeat(2) {
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        ShimmerBox(Modifier.fillMaxWidth().height(150.dp), RoundedCornerShape(10.dp))
-                        Spacer(Modifier.height(8.dp))
-                        ShimmerBox(Modifier.fillMaxWidth(0.7f).height(12.dp))
-                    }
-                }
-            }
-        }
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
     }
 }

@@ -163,8 +163,9 @@ fun PlayerScreen(
     var dragValue by remember { mutableStateOf<Float?>(null) }
     val sliderAnim = remember(track.id) { Animatable(state.progress.coerceIn(0f, 1f)) }
     LaunchedEffect(state.progress, dragValue) {
-        if (dragValue != null) {
-            sliderAnim.snapTo(dragValue!!.coerceIn(0f, 1f))
+        val dragging = dragValue
+        if (dragging != null) {
+            sliderAnim.snapTo(dragging.coerceIn(0f, 1f))
         } else {
             val target = state.progress.coerceIn(0f, 1f)
             val delta = kotlin.math.abs(target - sliderAnim.value)
@@ -494,8 +495,7 @@ fun PlayerScreen(
         ) {
             Text(
                 text = formatVkTime(
-                    if (dragValue != null) (dragValue!! * state.durationMs).toLong()
-                    else state.positionMs,
+                    dragValue?.let { (it * state.durationMs).toLong() } ?: state.positionMs,
                 ),
                 style = MaterialTheme.typography.labelSmall,
                 color = secondary,

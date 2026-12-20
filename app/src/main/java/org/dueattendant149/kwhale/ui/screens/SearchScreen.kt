@@ -122,9 +122,9 @@ fun SearchScreen(
 
     LaunchedEffect(Unit) {
         if (cached != null && app.cache.isFresh(ContentCache.SEARCH_BOOTSTRAP, 60_000)) return@LaunchedEffect
-        val nextHistory = runCatching { app.api.searchHistory().items }.getOrDefault(emptyList())
-        val nextGenres = runCatching { app.api.genres().items }.getOrDefault(emptyList())
-        val nextArtists = runCatching { app.api.topArtists(limit = 12).items }.getOrDefault(emptyList())
+        val nextHistory = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.searchHistory().items }.getOrDefault(emptyList())
+        val nextGenres = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.genres().items }.getOrDefault(emptyList())
+        val nextArtists = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.topArtists(limit = 12).items }.getOrDefault(emptyList())
         history = nextHistory
         genres = nextGenres
         topArtists = nextArtists
@@ -142,7 +142,7 @@ fun SearchScreen(
             return@LaunchedEffect
         }
         delay(180)
-        suggestions = runCatching { app.api.suggestions(trimmed).items }
+        suggestions = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.suggestions(trimmed).items }
             .getOrDefault(emptyList())
             .filter { !it.text.equals(trimmed, ignoreCase = true) }
     }
@@ -275,7 +275,7 @@ fun SearchScreen(
                             action = "Очистить",
                             onAction = {
                                 scope.launch {
-                                    runCatching { app.api.clearSearchHistory() }
+                                    org.dueattendant149.kwhale.util.suspendRunCatching { app.api.clearSearchHistory() }
                                         .onSuccess {
                                             history = emptyList()
                                             app.cache.invalidateSearchBootstrap()
@@ -380,26 +380,27 @@ fun SearchScreen(
                         )
                     }
                     else -> {
+                        val resultData = data ?: return@Column
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(bottom = 28.dp + miniPlayerBottom),
                         ) {
                             item {
                                 Box(Modifier.padding(horizontal = 20.dp)) {
-                                    TopResult(data!!.top, app, onOpenCollection)
+                                    TopResult(resultData.top, app, onOpenCollection)
                                 }
                             }
-                            val top = data!!.top
-                            val tracks = data.tracks.filterNot {
+                            val top = resultData.top
+                            val tracks = resultData.tracks.filterNot {
                                 top?.type == "track" && it.id == top.track?.id
                             }
-                            val albums = data.albums.filterNot {
+                            val albums = resultData.albums.filterNot {
                                 top?.type == "album" && it.id == top.album?.id
                             }
-                            val artists = data.artists.filterNot {
+                            val artists = resultData.artists.filterNot {
                                 top?.type == "artist" && it.id == top.artist?.id
                             }
-                            val playlists = data.playlists.filterNot {
+                            val playlists = resultData.playlists.filterNot {
                                 top?.type == "playlist" && it.id == top.playlist?.id
                             }
                             if (tracks.isNotEmpty()) {

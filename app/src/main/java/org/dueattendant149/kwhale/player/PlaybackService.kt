@@ -46,7 +46,7 @@ class PlaybackService : MediaSessionService() {
             consumeBypassEdge = { app.player.consumeEdgeBypassOnOpen() },
         )
         val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
-        val playbackCache = PlaybackCache.get(this)
+        val playbackCache = PlaybackCache.get(this, app.settings.cacheLimitMb)
 
         val cachedFactory = CacheDataSource.Factory()
             .setCache(playbackCache.cache)
@@ -56,7 +56,7 @@ class PlaybackService : MediaSessionService() {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
         val dataSourceFactory = SchemeRoutingDataSourceFactory(
-            cached = cachedFactory,
+            cached = if (app.settings.cacheLimitMb > 0) cachedFactory else upstreamFactory,
             direct = DefaultDataSource.Factory(this),
         )
         val exoPlayer = ExoPlayer.Builder(this)

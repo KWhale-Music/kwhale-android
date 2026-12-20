@@ -208,7 +208,7 @@ fun CollectionScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                runCatching {
+                org.dueattendant149.kwhale.util.suspendRunCatching {
                     val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
                     val ext = when {
                         mime.contains("png") -> "png"
@@ -244,7 +244,7 @@ fun CollectionScreen(
         }
         loading = cached == null && tracks.isEmpty()
         error = null
-        runCatching {
+        org.dueattendant149.kwhale.util.suspendRunCatching {
             when (kind) {
                 "album" -> {
                     val album = app.api.album(collectionId)
@@ -321,10 +321,10 @@ fun CollectionScreen(
 
     LaunchedEffect(kind, collectionId) {
         if (kind != "artist") return@LaunchedEffect
-        syncStatus = runCatching { app.api.syncArtist(collectionId) }.getOrNull()
+        syncStatus = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.syncArtist(collectionId) }.getOrNull()
         repeat(8) {
             delay(2000)
-            val state = runCatching { app.api.artistSyncStatus(collectionId) }.getOrNull()
+            val state = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.artistSyncStatus(collectionId) }.getOrNull()
                 ?: return@LaunchedEffect
             syncStatus = state
             if (state.status in setOf("done", "failed", "unavailable")) {
@@ -342,7 +342,7 @@ fun CollectionScreen(
         val saved = if (kind == "playlist") isFollowed else isFavorite
         actionBusy = true
         scope.launch {
-            runCatching {
+            org.dueattendant149.kwhale.util.suspendRunCatching {
                 when (kind) {
                     "album" -> if (saved) app.api.unlikeAlbum(collectionId) else app.api.likeAlbum(collectionId)
                     "artist" -> if (saved) app.api.unlikeArtist(collectionId) else app.api.likeArtist(collectionId)
@@ -366,7 +366,7 @@ fun CollectionScreen(
         if (actionBusy || kind == "artist") return
         actionBusy = true
         scope.launch {
-            runCatching {
+            org.dueattendant149.kwhale.util.suspendRunCatching {
                 when (kind) {
                     "album" -> app.api.likeAlbumTracks(collectionId)
                     "playlist" -> app.api.likePlaylistTracks(collectionId)
@@ -469,7 +469,7 @@ fun CollectionScreen(
                                     }
                                     savingOrder = true
                                     scope.launch {
-                                        runCatching {
+                                        org.dueattendant149.kwhale.util.suspendRunCatching {
                                             app.api.reorderPlaylistTracks(
                                                 collectionId,
                                                 draftTracks.map { it.id },
@@ -536,7 +536,7 @@ fun CollectionScreen(
                                         onClick = {
                                             showMenu = false
                                             scope.launch {
-                                                runCatching { app.api.deletePlaylistCover(collectionId) }
+                                                org.dueattendant149.kwhale.util.suspendRunCatching { app.api.deletePlaylistCover(collectionId) }
                                                     .onSuccess {
                                                         cover = null
                                                         app.cache.invalidateCollection(kind, collectionId)
@@ -626,7 +626,7 @@ fun CollectionScreen(
                                 if (removingTrackId != null || savingOrder) return@PlaylistEditTrackRow
                                 removingTrackId = track.id
                                 scope.launch {
-                                    runCatching { app.api.removePlaylistTrack(collectionId, track.id) }
+                                    org.dueattendant149.kwhale.util.suspendRunCatching { app.api.removePlaylistTrack(collectionId, track.id) }
                                         .onSuccess {
                                             draftTracks = draftTracks.filterNot { it.id == track.id }
                                             tracks = tracks.filterNot { it.id == track.id }
@@ -1104,7 +1104,7 @@ fun CollectionScreen(
                         renameBusy = true
                         renameError = null
                         scope.launch {
-                            runCatching {
+                            org.dueattendant149.kwhale.util.suspendRunCatching {
                                 app.api.updatePlaylist(collectionId, PlaylistUpdate(title = trimmed))
                             }.onSuccess {
                                 title = trimmed
@@ -1158,7 +1158,7 @@ fun CollectionScreen(
                         deleteBusy = true
                         deleteError = null
                         scope.launch {
-                            runCatching { app.api.deletePlaylist(collectionId) }
+                            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.deletePlaylist(collectionId) }
                                 .onSuccess {
                                     showDelete = false
                                     app.cache.invalidateCollection(kind, collectionId)
@@ -1282,40 +1282,9 @@ private fun CollectionSkeleton() {
             .fillMaxSize()
             .padding(horizontal = 20.dp),
     ) {
-        Spacer(Modifier.size(8.dp))
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            ShimmerBox(Modifier.size(180.dp), RoundedCornerShape(12.dp))
-            Spacer(Modifier.size(14.dp))
-            ShimmerBox(Modifier.width(220.dp).height(26.dp))
-            Spacer(Modifier.size(8.dp))
-            ShimmerBox(Modifier.width(130.dp).height(16.dp))
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
         }
-        Spacer(Modifier.size(16.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            repeat(2) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    ShimmerBox(Modifier.size(24.dp), CircleShape)
-                    Spacer(Modifier.size(6.dp))
-                    ShimmerBox(Modifier.width(64.dp).height(12.dp))
-                }
-            }
-        }
-        Spacer(Modifier.size(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ShimmerBox(Modifier.weight(1f).height(40.dp), RoundedCornerShape(20.dp))
-            ShimmerBox(Modifier.weight(1f).height(40.dp), RoundedCornerShape(20.dp))
-        }
-        Spacer(Modifier.size(16.dp))
-        repeat(6) { TrackRowSkeleton() }
     }
 }
 
@@ -1440,7 +1409,7 @@ private fun AddTracksSheet(
                         if (selected.isEmpty() || saving) return@Button
                         saving = true
                         scope.launch {
-                            runCatching { app.api.addPlaylistTracks(playlistId, selected.toList()) }
+                            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.addPlaylistTracks(playlistId, selected.toList()) }
                                 .onSuccess { playlist ->
                                     val added = playlist.tracks
                                         .filter { it.id in selected }

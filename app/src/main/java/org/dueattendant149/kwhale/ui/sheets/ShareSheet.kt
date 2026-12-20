@@ -329,11 +329,12 @@ fun ShareSheet(
                 Spacer(Modifier.width(8.dp))
                 Text(if (shareLink != null) "Отправить" else "Отправить текстом")
             }
-            if (shareLink != null) {
+            val currentShare = shareLink
+            if (currentShare != null) {
                 FilledTonalButton(
                     onClick = {
                         target.analyticsTrack?.let { app.events.share(it, target.surface) }
-                        clipboard.setText(AnnotatedString(shareLink!!.shareUrl))
+                        clipboard.setText(AnnotatedString(currentShare.shareUrl))
                         justCopied = true
                         onMessage("Ссылка скопирована")
                     },
