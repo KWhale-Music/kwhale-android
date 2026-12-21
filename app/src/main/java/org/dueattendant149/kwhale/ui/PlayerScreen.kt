@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -318,7 +317,7 @@ fun PlayerScreen(
     }
 
     @Composable
-    fun ColumnScope.PlayerControlsSection(isTwoPane: Boolean) {
+    fun PlayerPrimaryControls() {
         // ── title / actions ──────────────────────────────────────────────
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -634,9 +633,10 @@ fun PlayerScreen(
                 )
             }
         }
+    }
 
-        Spacer(Modifier.height(KwhaleSpacing.md))
-
+    @Composable
+    fun PlayerSecondaryActionsRow() {
         // ── secondary row: Текст (icon) | Цензура (1 клик) | Очередь | Ещё ──
         Row(
             modifier = Modifier
@@ -803,7 +803,9 @@ fun PlayerScreen(
                     ) {
                         PlayerHeader()
                         Spacer(Modifier.height(KwhaleSpacing.sm))
-                        PlayerControlsSection(isTwoPane = true)
+                        PlayerPrimaryControls()
+                        Spacer(Modifier.height(KwhaleSpacing.md))
+                        PlayerSecondaryActionsRow()
                     }
                 }
             } else {
@@ -836,15 +838,23 @@ fun PlayerScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalPadding = artworkHorizontalInset,
                             )
+                            Spacer(Modifier.height(KwhaleSpacing.lg))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = KwhaleSpacing.gutter),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                PlayerPrimaryControls()
+                            }
                         }
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = KwhaleSpacing.gutter)
                                 .padding(top = KwhaleSpacing.md),
-                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            PlayerControlsSection(isTwoPane = false)
+                            PlayerSecondaryActionsRow()
                         }
                     }
                 }
