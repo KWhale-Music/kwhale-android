@@ -104,7 +104,7 @@ api/            — OpenAPI 3.1 KWhale Core v1 contract (+ mock)
 
 ## Status
 
-Beta — version `0.1.26` (`versionCode 36`).
+Beta — version `0.1.27` (`versionCode 37`).
 
 ## License
 
