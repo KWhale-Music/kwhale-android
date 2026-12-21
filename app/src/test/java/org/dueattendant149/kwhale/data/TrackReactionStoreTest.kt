@@ -28,6 +28,8 @@ class TrackReactionStoreTest {
         val dislikes = mutableListOf<String>()
         val undislikes = mutableListOf<String>()
         val reports = mutableListOf<Pair<String, Long?>>()
+        var lastReason: String? = null
+        var lastComment: String? = null
         val cancels = mutableListOf<String>()
         val events = mutableListOf<String>()
 
@@ -51,9 +53,16 @@ class TrackReactionStoreTest {
             undislikes += trackId
         }
 
-        override suspend fun reportCensorship(trackId: String, positionMs: Long?): CensorshipReportResponse {
+        override suspend fun reportCensorship(
+            trackId: String,
+            positionMs: Long?,
+            reason: String,
+            comment: String?,
+        ): CensorshipReportResponse {
             failReport?.let { throw it }
             reports += trackId to positionMs
+            lastReason = reason
+            lastComment = comment
             return CensorshipReportResponse(ok = true, reportId = "rep-1", status = "pending")
         }
 
