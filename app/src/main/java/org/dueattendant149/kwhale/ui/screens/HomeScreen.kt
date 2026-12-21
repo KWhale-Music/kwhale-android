@@ -647,10 +647,5 @@ private fun LazyListScope.TrackItems(
  */
 @Composable
 private fun HomeSkeleton() {
-    Box(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        contentAlignment = Alignment.Center,
-    ) {
-        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
-    }
+    org.dueattendant149.kwhale.design.KwhaleCenteredLoading()
 }

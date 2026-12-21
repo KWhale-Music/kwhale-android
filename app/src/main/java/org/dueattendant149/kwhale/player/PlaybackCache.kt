@@ -78,6 +78,16 @@ class PlaybackCache private constructor(context: Context, maxBytes: Long) {
         }.getOrNull()
     }
 
+    fun removeKey(key: String) {
+        if (key.isBlank()) return
+        runCatching {
+            cache.removeResource(key)
+            Log.i(TAG, "removed cache entry $key")
+        }.onFailure { exc ->
+            Log.w(TAG, "removeKey($key) failed: ${exc.message}")
+        }
+    }
+
     fun isFullyCached(key: String): Boolean = runCatching {
         val len = cache.getContentMetadata(key).get("exo_len", -1L)
         len > 0L && cache.isCached(key, 0L, len)

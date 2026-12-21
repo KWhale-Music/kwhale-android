@@ -63,6 +63,9 @@ class KwhaleApi(
     /** Blocking single-flight refresh used by the media data source on a 401. */
     fun refreshSession(staleAccessToken: String? = null): Session? =
         client.refreshSession(staleAccessToken)
+    /** Proactively refresh the session before expiry on media stream opens. */
+    fun ensureFreshSession(minTtlSec: Long = 60L): Session? =
+        client.ensureFreshSession(minTtlSec)
     fun saveSession(session: Session) = tokenStore.save(session)
     fun clearSession() = tokenStore.clear()
 
@@ -512,6 +515,7 @@ class KwhaleApi(
         config.url("/images/$imageId?size=$size")
 
     fun newImageHttpClientBuilder(): okhttp3.OkHttpClient.Builder = client.imageClientBuilder()
+    fun newMediaHttpClientBuilder(): okhttp3.OkHttpClient.Builder = client.mediaClientBuilder()
 
     suspend fun downloadTrack(
         trackId: String,

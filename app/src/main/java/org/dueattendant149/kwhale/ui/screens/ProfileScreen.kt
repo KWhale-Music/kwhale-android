@@ -479,10 +479,5 @@ private fun EnrichmentCard(
 
 @Composable
 private fun ProfileSkeleton() {
-    Box(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        contentAlignment = Alignment.Center,
-    ) {
-        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
-    }
+    org.dueattendant149.kwhale.design.KwhaleCenteredLoading()
 }

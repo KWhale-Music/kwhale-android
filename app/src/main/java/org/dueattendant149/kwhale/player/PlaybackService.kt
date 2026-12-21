@@ -8,8 +8,11 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -39,11 +42,14 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val app = application as KwhaleApp
+        val mediaClient = app.api.newMediaHttpClientBuilder().build()
         val httpFactory = AuthHttpDataSourceFactory(
             tokenProvider = { app.api.session()?.accessToken },
             allowedHost = { app.api.config.baseHost },
             refreshToken = { stale -> app.api.refreshSession(stale) },
+            refreshIfExpiring = { app.api.ensureFreshSession(60L) },
             consumeBypassEdge = { app.player.consumeEdgeBypassOnOpen() },
+            delegate = OkHttpDataSource.Factory(mediaClient),
         )
         val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
         val playbackCache = PlaybackCache.get(this, app.settings.cacheLimitMb)
@@ -51,16 +57,30 @@ class PlaybackService : MediaSessionService() {
         val cachedFactory = CacheDataSource.Factory()
             .setCache(playbackCache.cache)
             .setUpstreamDataSourceFactory(upstreamFactory)
-            // A full/corrupt cache must never stop playback; skip the cache
-            // and stream directly instead.
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            // A full/corrupt cache or unset-length stream (e.g. WebM Opus) must never stall playback.
+            .setFlags(
+                CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR or
+                    CacheDataSource.FLAG_IGNORE_CACHE_FOR_UNSET_LENGTH_REQUESTS,
+            )
 
         val dataSourceFactory = SchemeRoutingDataSourceFactory(
             cached = if (app.settings.cacheLimitMb > 0) cachedFactory else upstreamFactory,
             direct = DefaultDataSource.Factory(this),
         )
+        val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(4) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+                when (loadErrorInfo.errorCount) {
+                    1 -> 1_000L
+                    2 -> 2_000L
+                    3 -> 4_000L
+                    else -> 6_000L
+                }
+        }
         val exoPlayer = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorPolicy),
+            )
             .build()
             .apply {
                 setAudioAttributes(

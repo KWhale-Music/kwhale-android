@@ -19,7 +19,12 @@ interface ReactionGateway {
     suspend fun unlike(trackId: String)
     suspend fun dislike(trackId: String)
     suspend fun undislike(trackId: String)
-    suspend fun reportCensorship(trackId: String, positionMs: Long?): CensorshipReportResponse
+    suspend fun reportCensorship(
+        trackId: String,
+        positionMs: Long?,
+        reason: String = "censored",
+        comment: String? = null,
+    ): CensorshipReportResponse
     suspend fun cancelCensorshipReport(trackId: String)
     fun emitLike(track: UiTrack, surface: String)
     fun emitUnlike(track: UiTrack, surface: String)
@@ -34,8 +39,17 @@ class ApiReactionGateway(
     override suspend fun unlike(trackId: String) = apiProvider().unlike(trackId)
     override suspend fun dislike(trackId: String) = apiProvider().dislike(trackId)
     override suspend fun undislike(trackId: String) = apiProvider().undislike(trackId)
-    override suspend fun reportCensorship(trackId: String, positionMs: Long?) =
-        apiProvider().reportCensorship(trackId, reason = "censored", positionMs = positionMs)
+    override suspend fun reportCensorship(
+        trackId: String,
+        positionMs: Long?,
+        reason: String,
+        comment: String?,
+    ) = apiProvider().reportCensorship(
+        trackId,
+        reason = reason,
+        comment = comment?.trim()?.takeIf { it.isNotEmpty() },
+        positionMs = positionMs,
+    )
 
     override suspend fun cancelCensorshipReport(trackId: String) =
         apiProvider().cancelCensorshipReport(trackId)
@@ -223,6 +237,36 @@ class TrackReactionStore(
                     t.message ?: "Не удалось отправить трек на пересмотр"
                 }
                 onError(msg)
+            } finally {
+                _censorshipInFlight.update { it - remoteId }
+            }
+        }
+    }
+
+    fun updateCensorshipReport(
+        track: UiTrack,
+        reason: String,
+        comment: String?,
+        positionMs: Long?,
+        onSaved: () -> Unit = {},
+        onError: (String) -> Unit = {},
+    ) {
+        val remoteId = track.remoteId ?: return
+        _censorshipOverrides.update { it + (remoteId to true) }
+        _censorshipInFlight.update { it + remoteId }
+        scope.launch {
+            try {
+                gateway.reportCensorship(
+                    trackId = remoteId,
+                    positionMs = positionMs?.coerceAtLeast(0L),
+                    reason = reason,
+                    comment = comment,
+                )
+                onSaved()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                onError(t.message ?: "Не удалось сохранить комментарий")
             } finally {
                 _censorshipInFlight.update { it - remoteId }
             }

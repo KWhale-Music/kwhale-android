@@ -590,7 +590,7 @@ fun CollectionScreen(
             }
 
             when {
-                loading -> CollectionSkeleton()
+                loading -> Unit
                 error != null -> ErrorState(
                     message = error ?: "Ошибка сети",
                     onRetry = { reload++ },
@@ -973,6 +973,9 @@ fun CollectionScreen(
                 }
             }
         }
+        if (loading) {
+            CollectionSkeleton()
+        }
     }
 
     if (showDownloadSheet) {
@@ -1277,15 +1280,7 @@ private fun ActionItem(
 
 @Composable
 private fun CollectionSkeleton() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp),
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
-        }
-    }
+    org.dueattendant149.kwhale.design.KwhaleCenteredLoading()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1343,7 +1338,7 @@ private fun AddTracksSheet(
                     !ready || loading || searching -> Box(
                         modifier = Modifier.fillMaxWidth().height(120.dp),
                         contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator() }
+                    ) { org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(size = 36.dp) }
                     loadError != null && all.isEmpty() -> Column(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,

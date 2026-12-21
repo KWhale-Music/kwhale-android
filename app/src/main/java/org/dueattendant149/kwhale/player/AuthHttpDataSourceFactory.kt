@@ -16,6 +16,8 @@ class AuthHttpDataSourceFactory(
     private val allowedHost: () -> String? = { null },
     /** Called once on HTTP 401 with the stale token, then the open is retried. */
     private val refreshToken: ((String?) -> Unit)? = null,
+    /** Called before each open to proactively refresh an almost-expired JWT. */
+    private val refreshIfExpiring: (() -> Unit)? = null,
     private val consumeBypassEdge: () -> Boolean = { false },
     private val delegate: HttpDataSource.Factory = DefaultHttpDataSource.Factory(),
 ) : HttpDataSource.Factory {
@@ -32,6 +34,7 @@ class AuthHttpDataSourceFactory(
                         "Blocked non-API media host: ${dataSpec.uri.host}",
                     )
                 }
+                refreshIfExpiring?.invoke()
                 val bypassEdge = consumeBypassEdge()
 
                 fun authorized(spec: DataSpec, forceFreshEdge: Boolean = bypassEdge): DataSpec {

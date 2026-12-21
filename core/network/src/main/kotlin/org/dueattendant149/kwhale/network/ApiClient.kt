@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -25,7 +27,26 @@ class ApiClient(
     val json: Json,
 ) {
 
+    private val sharedConnectionPool = ConnectionPool(10, 5, TimeUnit.MINUTES)
+
+    private val apiDispatcher = Dispatcher().apply {
+        maxRequests = 32
+        maxRequestsPerHost = 12
+    }
+
+    private val imageDispatcher = Dispatcher().apply {
+        maxRequests = 24
+        maxRequestsPerHost = 8
+    }
+
+    private val mediaDispatcher = Dispatcher().apply {
+        maxRequests = 16
+        maxRequestsPerHost = 6
+    }
+
     private val plainClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(sharedConnectionPool)
+        .dispatcher(apiDispatcher)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
@@ -43,8 +64,17 @@ class ApiClient(
 
     private val refreshLock = Any()
 
-    /** Shares OkHttp connection pool, timeouts, and HostPolicyInterceptor with Coil. */
+    /** Separate dispatcher so cold covers never starve API/search requests. */
     fun imageClientBuilder(): OkHttpClient.Builder = plainClient.newBuilder()
+        .dispatcher(imageDispatcher)
+
+    /** Separate dispatcher and longer read timeouts for audio streaming. */
+    fun mediaClientBuilder(): OkHttpClient.Builder = plainClient.newBuilder()
+        .dispatcher(mediaDispatcher)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
 
     suspend fun <T> get(
         path: String,
@@ -280,6 +310,16 @@ class ApiClient(
         } else {
             refreshBlocking()
         }
+    }
+
+    /** Proactively refresh the JWT when close to expiry so media requests avoid 401 stalls. */
+    fun ensureFreshSession(minTtlSec: Long = 60L): Session? = synchronized(refreshLock) {
+        val current = tokenStore.load() ?: return null
+        val nowEpochSec = System.currentTimeMillis() / 1000L
+        if (current.expiresAtEpochSec - nowEpochSec > minTtlSec) {
+            return current
+        }
+        refreshBlocking() ?: current
     }
 
     private fun refreshBlocking(): Session? {

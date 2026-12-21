@@ -135,7 +135,8 @@ fun LibraryAllScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(title) },
             navigationIcon = {
@@ -164,11 +165,6 @@ fun LibraryAllScreen(
                 onSelect = { selectedTab = it },
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
-        }
-
-        if (loading) {
-            LibraryAllSkeleton()
-            return@Column
         }
 
         if (error != null) {
@@ -221,6 +217,10 @@ fun LibraryAllScreen(
                 message = "Здесь пока ничего нет",
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
+        }
+        }
+        if (loading) {
+            org.dueattendant149.kwhale.design.KwhaleCenteredLoading()
         }
     }
 

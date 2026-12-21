@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -63,11 +64,14 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarDuration
@@ -158,6 +162,7 @@ fun PlayerScreen(
         overrides = censorshipOverrides,
     )
     val censorshipBusy = trackKey in censorshipInFlight
+    var censorshipDialogOpen by remember(track.remoteId) { mutableStateOf(false) }
 
     var loadingMenu by remember(track.id) { mutableStateOf(false) }
     var dragValue by remember { mutableStateOf<Float?>(null) }
@@ -630,33 +635,21 @@ fun PlayerScreen(
             }
         }
 
-        if (!isTwoPane) {
-            Spacer(Modifier.weight(1f))
-        } else {
-            Spacer(Modifier.height(KwhaleSpacing.md))
-        }
+        Spacer(Modifier.height(KwhaleSpacing.md))
 
-        // ── secondary row: Текст | Цензура (1 клик) | Очередь | Ещё ──────
+        // ── secondary row: Текст (icon) | Цензура (1 клик) | Очередь | Ещё ──
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = KwhaleSpacing.lg),
+                .padding(bottom = KwhaleSpacing.xs),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .semantics { role = Role.Button }
-                    .clickable(onClick = onLyrics)
-                    .padding(horizontal = KwhaleSpacing.sm),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "Текст",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = content,
+            IconButton(onClick = onLyrics) {
+                Icon(
+                    Icons.Rounded.Lyrics,
+                    contentDescription = "Текст",
+                    tint = content,
                 )
             }
             IconButton(
@@ -668,32 +661,24 @@ fun PlayerScreen(
                         onAlreadyReported = {
                             scope.launch {
                                 val res = snackbarHostState.showSnackbar(
-                                    message = "Трек уже отправлен на пересмотр",
-                                    actionLabel = "Отменить",
+                                    message = "Трек уже отмечен",
+                                    actionLabel = "Комментарий",
                                     duration = SnackbarDuration.Long,
                                 )
                                 if (res == SnackbarResult.ActionPerformed) {
-                                    app.reactions.cancelCensorshipReport(
-                                        track = track,
-                                        onCancelled = { showPlayerMsg("Отправка на пересмотр отменена") },
-                                        onError = ::showPlayerMsg,
-                                    )
+                                    censorshipDialogOpen = true
                                 }
                             }
                         },
                         onSent = {
                             scope.launch {
                                 val res = snackbarHostState.showSnackbar(
-                                    message = "Отправлено на пересмотр в админку",
-                                    actionLabel = "Отменить",
+                                    message = "Отправлено на пересмотр",
+                                    actionLabel = "Комментарий",
                                     duration = SnackbarDuration.Long,
                                 )
                                 if (res == SnackbarResult.ActionPerformed) {
-                                    app.reactions.cancelCensorshipReport(
-                                        track = track,
-                                        onCancelled = { showPlayerMsg("Отправка отменена") },
-                                        onError = ::showPlayerMsg,
-                                    )
+                                    censorshipDialogOpen = true
                                 }
                             }
                         },
@@ -836,21 +821,27 @@ fun PlayerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = boxMaxHeight),
+                        verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(Modifier.padding(horizontal = KwhaleSpacing.gutter)) {
-                            PlayerHeader()
-                        }
-                        Spacer(Modifier.height(KwhaleSpacing.sm))
-                        PlayerArtworkCard(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalPadding = artworkHorizontalInset,
-                        )
-                        Spacer(Modifier.height(KwhaleSpacing.lg))
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(Modifier.padding(horizontal = KwhaleSpacing.gutter)) {
+                                PlayerHeader()
+                            }
+                            Spacer(Modifier.height(KwhaleSpacing.sm))
+                            PlayerArtworkCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalPadding = artworkHorizontalInset,
+                            )
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = KwhaleSpacing.gutter),
+                                .padding(horizontal = KwhaleSpacing.gutter)
+                                .padding(top = KwhaleSpacing.md),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             PlayerControlsSection(isTwoPane = false)
@@ -867,6 +858,68 @@ fun PlayerScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = KwhaleSpacing.md, vertical = KwhaleSpacing.sm),
         )
+
+        if (censorshipDialogOpen) {
+            var reason by remember(track.remoteId) { mutableStateOf("censored") }
+            var comment by remember(track.remoteId) { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { censorshipDialogOpen = false },
+                title = { Text("Причина жалобы") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "censored" to "Цензура",
+                            "wrong_version" to "Не та версия / slowed",
+                            "bad_quality" to "Плохое качество",
+                        ).forEach { (key, label) ->
+                            FilterChip(
+                                selected = reason == key,
+                                onClick = { reason = key },
+                                label = { Text(label) },
+                            )
+                        }
+                        OutlinedTextField(
+                            value = comment,
+                            onValueChange = { comment = it },
+                            label = { Text("Комментарий (необязательно)") },
+                            singleLine = false,
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            censorshipDialogOpen = false
+                            app.reactions.updateCensorshipReport(
+                                track = track,
+                                reason = reason,
+                                comment = comment,
+                                positionMs = state.positionMs,
+                                onSaved = { showPlayerMsg("Комментарий сохранён") },
+                                onError = ::showPlayerMsg,
+                            )
+                        },
+                    ) { Text("Сохранить") }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = {
+                                censorshipDialogOpen = false
+                                app.reactions.cancelCensorshipReport(
+                                    track = track,
+                                    onCancelled = { showPlayerMsg("Заявка отменена") },
+                                    onError = ::showPlayerMsg,
+                                )
+                            },
+                        ) { Text("Отменить заявку", color = MaterialTheme.colorScheme.error) }
+                        TextButton(onClick = { censorshipDialogOpen = false }) { Text("Закрыть") }
+                    }
+                },
+            )
+        }
     }
 }
 

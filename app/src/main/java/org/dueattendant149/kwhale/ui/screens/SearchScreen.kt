@@ -109,8 +109,10 @@ fun SearchScreen(
     var topArtists by remember { mutableStateOf(cached?.artists.orEmpty()) }
     var loading by remember { mutableStateOf(false) }
     var refiningSlowResults by remember { mutableStateOf(false) }
+    var refineError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var searchTick by remember { mutableIntStateOf(0) }
+    var immediateSearch by remember { mutableStateOf(false) }
 
     val likedOverrides by app.reactions.likedOverrides.collectAsState()
     val playerState by app.player.state.collectAsState()
@@ -151,19 +153,26 @@ fun SearchScreen(
         if (query.isBlank()) {
             results = null
             error = null
+            refineError = null
             loading = false
             refiningSlowResults = false
+            immediateSearch = false
             return@LaunchedEffect
         }
         val trimmed = query.trim()
         // Back from an artist page: restored results already match this query
         // and category — keep them, don't blank the screen into skeletons.
-        if (searchTick == 0 && results?.query == trimmed && session.resultsType.value == selectedType) {
+        if (searchTick == 0 && !immediateSearch && results?.query == trimmed && session.resultsType.value == selectedType) {
             return@LaunchedEffect
         }
-        delay(300)
+        val runImmediate = immediateSearch
+        immediateSearch = false
+        if (!runImmediate) {
+            delay(350)
+        }
         loading = true
         refiningSlowResults = false
+        refineError = null
         error = null
         try {
             // Two-wave search: show fast local hits right away, then wait for external sources.
@@ -173,13 +182,18 @@ fun SearchScreen(
             app.cache.invalidateSearchBootstrap()
             loading = false
             if (quick.partial) {
+                if (!runImmediate) {
+                    delay(300) // Total 650ms quiet window before external fan-out.
+                }
                 refiningSlowResults = true
                 try {
                     results = app.api.search(trimmed, type = selectedType, limit = 30, wait = true)
+                    refineError = null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // Keep quick partial results rather than throwing away what arrived.
+                    // Keep quick partial results and expose an inline retry banner.
+                    refineError = "Не все источники ответили"
                 } finally {
                     refiningSlowResults = false
                 }
@@ -189,6 +203,7 @@ fun SearchScreen(
         } catch (e: Exception) {
             results = null
             refiningSlowResults = false
+            refineError = null
             error = "Не удалось выполнить поиск: ${e.message ?: "сеть"}"
             loading = false
         }
@@ -213,7 +228,13 @@ fun SearchScreen(
             singleLine = true,
             shape = RoundedCornerShape(28.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            keyboardActions = KeyboardActions(onSearch = {
+                focusManager.clearFocus()
+                if (query.isNotBlank()) {
+                    immediateSearch = true
+                    searchTick++
+                }
+            }),
         )
 
         if (query.isNotBlank()) {
@@ -259,6 +280,35 @@ fun SearchScreen(
                         .padding(horizontal = 20.dp)
                         .height(2.dp),
                 )
+            } else if (refineError != null && results != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = refineError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                immediateSearch = true
+                                searchTick++
+                            },
+                        ) {
+                            Text("Повторить")
+                        }
+                    }
+                }
             }
         }
 
@@ -349,14 +399,9 @@ fun SearchScreen(
             }
         } else {
             if (loading) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                ) {
-                    repeat(5) { TrackRowSkeleton() }
-                }
+                org.dueattendant149.kwhale.design.KwhaleCenteredLoading(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
             } else {
                 val data = results
                 val err = error

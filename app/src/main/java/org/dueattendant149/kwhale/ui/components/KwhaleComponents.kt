@@ -241,59 +241,64 @@ fun CoverArt(
     Box(
         modifier = modifier
             .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .then(semanticsModifier),
         contentAlignment = Alignment.Center,
     ) {
-        org.dueattendant149.kwhale.design.ProceduralCoverArt(
-            seed = seed,
-            dark = dark,
-            modifier = Modifier.matchParentSize(),
-        )
-        if (showInitial && !titleText.isNullOrBlank()) {
-            BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
-                val density = LocalDensity.current
-                val measurer = rememberTextMeasurer()
-                val style = MaterialTheme.typography.titleMedium.copy(
-                    color = onGradient,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                )
-                val maxTextWidth = (maxWidth - 20.dp).coerceAtLeast(1.dp)
-                val maxTextHeight = (maxHeight - 16.dp).coerceAtLeast(1.dp)
-                val fontSize = remember(titleText, maxTextWidth, maxTextHeight) {
-                    var chosen = 9f
-                    for (size in listOf(24f, 20f, 17f, 15f, 13f, 11f, 9f)) {
-                        val measured = measurer.measure(
-                            AnnotatedString(titleText),
-                            style.copy(fontSize = size.sp),
-                            constraints = Constraints(
-                                maxWidth = with(density) { maxTextWidth.roundToPx() },
-                                maxHeight = with(density) { maxTextHeight.roundToPx() },
-                            ),
-                            maxLines = 4,
-                        )
-                        if (!measured.hasVisualOverflow) {
-                            chosen = size
-                            break
+        @Composable
+        fun FallbackCover() {
+            org.dueattendant149.kwhale.design.ProceduralCoverArt(
+                seed = seed,
+                dark = dark,
+                modifier = Modifier.matchParentSize(),
+            )
+            if (showInitial && !titleText.isNullOrBlank()) {
+                BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+                    val density = LocalDensity.current
+                    val measurer = rememberTextMeasurer()
+                    val style = MaterialTheme.typography.titleMedium.copy(
+                        color = onGradient,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                    val maxTextWidth = (maxWidth - 20.dp).coerceAtLeast(1.dp)
+                    val maxTextHeight = (maxHeight - 16.dp).coerceAtLeast(1.dp)
+                    val fontSize = remember(titleText, maxTextWidth, maxTextHeight) {
+                        var chosen = 9f
+                        for (size in listOf(24f, 20f, 17f, 15f, 13f, 11f, 9f)) {
+                            val measured = measurer.measure(
+                                AnnotatedString(titleText),
+                                style.copy(fontSize = size.sp),
+                                constraints = Constraints(
+                                    maxWidth = with(density) { maxTextWidth.roundToPx() },
+                                    maxHeight = with(density) { maxTextHeight.roundToPx() },
+                                ),
+                                maxLines = 4,
+                            )
+                            if (!measured.hasVisualOverflow) {
+                                chosen = size
+                                break
+                            }
                         }
+                        chosen
                     }
-                    chosen
+                    Text(
+                        text = titleText,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                        color = onGradient,
+                        fontSize = fontSize.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Text(
-                    text = titleText,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                    color = onGradient,
-                    fontSize = fontSize.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
 
-        if (!imageUrl.isNullOrBlank()) {
-            // Procedural cover is already painted; AsyncImage overlays when decoded.
+        if (imageUrl.isNullOrBlank()) {
+            FallbackCover()
+        } else {
             val context = androidx.compose.ui.platform.LocalContext.current
             val effectiveUrl = remember(imageUrl, iconSize) {
                 if (iconSize <= 48 && imageUrl.contains("/images/") && imageUrl.contains("size=lg")) {
@@ -302,18 +307,37 @@ fun CoverArt(
                     imageUrl
                 }
             }
-            val request = remember(effectiveUrl) {
+            val smPlaceholderKey = remember(effectiveUrl) {
+                if (effectiveUrl.contains("/images/") && effectiveUrl.contains("size=lg")) {
+                    effectiveUrl.replace("size=lg", "size=sm")
+                } else {
+                    null
+                }
+            }
+            val request = remember(effectiveUrl, smPlaceholderKey) {
                 ImageRequest.Builder(context)
                     .data(effectiveUrl)
+                    .apply {
+                        if (smPlaceholderKey != null) {
+                            placeholderMemoryCacheKey(smPlaceholderKey)
+                        }
+                    }
                     .crossfade(false)
                     .build()
             }
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-            )
+            var imageFailed by remember(effectiveUrl) { androidx.compose.runtime.mutableStateOf(false) }
+            if (imageFailed) {
+                FallbackCover()
+            } else {
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onError = { imageFailed = true },
+                    onSuccess = { imageFailed = false },
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
         }
     }
 }

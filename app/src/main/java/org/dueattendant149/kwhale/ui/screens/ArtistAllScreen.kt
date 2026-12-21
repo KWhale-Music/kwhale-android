@@ -214,7 +214,7 @@ private fun ArtistTracks(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator()
+                    org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(size = 36.dp)
                 }
             }
         }
@@ -275,12 +275,10 @@ private fun ArtistAlbums(
         }
     }
 
-    if (loading) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+        if (loading) {
+            org.dueattendant149.kwhale.design.KwhaleCenteredLoading()
+            return
         }
-        return
-    }
     if (error != null && items.isEmpty()) {
         ErrorState(
             message = error ?: "Ошибка сети",
@@ -363,7 +361,7 @@ private fun ArtistAlbums(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator()
+                    org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(size = 36.dp)
                 }
             }
         }

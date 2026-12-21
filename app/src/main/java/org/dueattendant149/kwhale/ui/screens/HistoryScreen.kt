@@ -99,9 +99,7 @@ fun HistoryScreen(
             },
         )
         if (loading) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
+            org.dueattendant149.kwhale.design.KwhaleCenteredLoading(Modifier.weight(1f).fillMaxWidth())
             return@Column
         }
         if (error != null && tracks.isEmpty()) {
@@ -151,7 +149,7 @@ fun HistoryScreen(
                 item {
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                         if (loadingMore) {
-                            CircularProgressIndicator()
+                            org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(size = 32.dp)
                         } else {
                             Button(onClick = {
                                 val cursor = nextCursor

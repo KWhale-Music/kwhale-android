@@ -1032,7 +1032,7 @@ private fun AddToPlaylistSheet(
         when {
             loading -> {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(size = 36.dp)
                 }
             }
             loadError != null -> {

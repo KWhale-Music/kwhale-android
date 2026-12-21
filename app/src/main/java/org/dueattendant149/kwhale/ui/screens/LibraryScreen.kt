@@ -679,10 +679,5 @@ fun LibraryScreen(
 
 @Composable
 private fun LibrarySkeleton() {
-    Box(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        contentAlignment = Alignment.Center,
-    ) {
-        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
-    }
+    org.dueattendant149.kwhale.design.KwhaleCenteredLoading()
 }
