@@ -58,11 +58,11 @@ class Media3Player(
         ComponentName(context, PlaybackService::class.java),
     )
 
-    private val controllerFuture: ListenableFuture<MediaController> =
+    private var controllerFuture: ListenableFuture<MediaController> =
         MediaController.Builder(context, sessionToken).buildAsync()
 
     private var controller: MediaController? = null
-    private val controllerReady = CompletableDeferred<MediaController?>()
+    private var controllerReady = CompletableDeferred<MediaController?>()
     private val bypassEdgeOnNextOpen = AtomicBoolean(false)
     private val planner = QueuePlanner(
         initialShuffle = settings.persistShuffleRepeat && settings.shuffleEnabled,
@@ -70,6 +70,7 @@ class Media3Player(
     private var desiredRepeatMode: RepeatMode =
         if (settings.persistShuffleRepeat) settings.repeatMode else RepeatMode.OFF
     private val queue: List<Track> get() = planner.tracks
+    private val replacedStore by lazy { org.dueattendant149.kwhale.data.ReplacedTrackStore(context) }
     private var pendingQueue: List<Track>? = null
     private var currentSurface: String = "player"
     private var currentMixId: String? = null
@@ -412,24 +413,7 @@ class Media3Player(
     }
 
     init {
-        controllerFuture.addListener(
-            {
-                val ctrl = runCatching { controllerFuture.get() }.getOrNull()
-                controller = ctrl
-                controllerReady.complete(ctrl)
-                if (ctrl != null) {
-                    ctrl.addListener(listener)
-                    ctrl.shuffleModeEnabled = false
-                    ctrl.repeatMode = toPlayerRepeatMode(desiredRepeatMode)
-                    if (pendingQueue != null && !planner.isEmpty) {
-                        pendingQueue = null
-                        applyPlannedQueueToController(ctrl)
-                    }
-                }
-                publish()
-            },
-            ContextCompat.getMainExecutor(context),
-        )
+        attachControllerListener(controllerFuture, attempt = 0)
 
         scope.launch {
             while (isActive) {
@@ -437,6 +421,41 @@ class Media3Player(
                 delay(250)
             }
         }
+    }
+
+    private fun attachControllerListener(future: ListenableFuture<MediaController>, attempt: Int) {
+        future.addListener(
+            {
+                val ctrl = runCatching { future.get() }.getOrNull()
+                if (ctrl == null) {
+                    controllerReady.complete(null)
+                    if (attempt < 3) {
+                        scope.launch {
+                            delay(1_000L * (attempt + 1))
+                            if (controller == null) {
+                                controllerReady = CompletableDeferred()
+                                val nextFuture = MediaController.Builder(context, sessionToken).buildAsync()
+                                controllerFuture = nextFuture
+                                attachControllerListener(nextFuture, attempt + 1)
+                            }
+                        }
+                    }
+                    return@addListener
+                }
+                if (controller === ctrl) return@addListener
+                controller = ctrl
+                controllerReady.complete(ctrl)
+                ctrl.addListener(listener)
+                ctrl.shuffleModeEnabled = false
+                ctrl.repeatMode = toPlayerRepeatMode(desiredRepeatMode)
+                if (pendingQueue != null && !planner.isEmpty) {
+                    pendingQueue = null
+                    applyPlannedQueueToController(ctrl)
+                }
+                publish()
+            },
+            ContextCompat.getMainExecutor(context),
+        )
     }
 
     fun playQueue(
@@ -591,7 +610,24 @@ class Media3Player(
         withContext(Dispatchers.Main.immediate) {
             if (ready == null) return@withContext
             if (planner.isEmpty) {
-                if (fallbackTrack != null) {
+                if (ready.mediaItemCount > 0) {
+                    when (action) {
+                        WidgetControlAction.TOGGLE -> if (ready.isPlaying) ready.pause() else ready.play()
+                        WidgetControlAction.NEXT ->
+                            if (ready.hasNextMediaItem()) ready.seekToNextMediaItem() else ready.seekToDefaultPosition(0)
+                        WidgetControlAction.PREVIOUS ->
+                            if (settings.previousRestartsTrack && ready.currentPosition > 3_000L) {
+                                ready.seekTo(0L)
+                            } else if (ready.hasPreviousMediaItem()) {
+                                ready.seekToPreviousMediaItem()
+                            } else {
+                                ready.seekTo(0L)
+                            }
+                    }
+                    publish()
+                    return@withContext
+                }
+                if (fallbackTrack != null && action == WidgetControlAction.TOGGLE) {
                     playQueue(listOf(fallbackTrack), surface = "widget")
                 }
                 return@withContext
@@ -892,19 +928,42 @@ class Media3Player(
     }
 
     private fun publish() {
+        val current = controller ?: return
         if (planner.isEmpty) {
-            if (_state.value.queue.isNotEmpty() ||
-                _state.value.shuffle != planner.shuffleEnabled ||
-                _state.value.repeatMode != desiredRepeatMode
-            ) {
+            if (current.mediaItemCount == 0) {
+                if (_state.value.queue.isNotEmpty() ||
+                    _state.value.isPlaying ||
+                    _state.value.isBuffering ||
+                    _state.value.shuffle != planner.shuffleEnabled ||
+                    _state.value.repeatMode != desiredRepeatMode
+                ) {
+                    _state.value = PlaybackState(
+                        shuffle = planner.shuffleEnabled,
+                        repeatMode = desiredRepeatMode,
+                    )
+                }
+                return
+            }
+            // Service has items but local planner is empty (cold start / reconnect):
+            // mirror real player state so `current` and `isPlaying` are never wiped out.
+            val rid = remoteIdFromMediaItem(current.currentMediaItem)
+            val liked = rid?.let { appReactionsIsLikedFallback(it) } ?: false
+            val fallback = fallbackTrackFromMediaItem(current.currentMediaItem, current.duration, liked)
+            val singleQ = listOfNotNull(fallback)
+            if (singleQ.isNotEmpty()) {
                 _state.value = PlaybackState(
+                    queue = singleQ,
+                    index = 0,
+                    isPlaying = current.isPlaying,
+                    isBuffering = current.playbackState == Player.STATE_BUFFERING,
+                    positionMs = current.currentPosition.coerceAtLeast(0L),
                     shuffle = planner.shuffleEnabled,
                     repeatMode = desiredRepeatMode,
+                    durationMs = current.duration.takeIf { it > 0L } ?: (singleQ.first().durationSec * 1000L),
                 )
+                return
             }
-            return
         }
-        val current = controller ?: return
         val q = planner.tracks
         val safeIdx = current.currentMediaItemIndex.coerceIn(0, q.lastIndex)
         planner.onIndexChanged(safeIdx)
@@ -924,6 +983,10 @@ class Media3Player(
             durationMs = duration,
         )
     }
+
+    private fun appReactionsIsLikedFallback(remoteId: String): Boolean =
+        (context.applicationContext as? org.dueattendant149.kwhale.KwhaleApp)
+            ?.let { app -> app.reactions.isLiked(remoteId, false) } ?: false
 
     private fun persistPlaybackModes() {
         if (settings.persistShuffleRepeat) {
@@ -1048,7 +1111,10 @@ class Media3Player(
 
     @OptIn(UnstableApi::class)
     private fun buildMediaItem(track: Track, resolvedUri: String, cacheKey: String): MediaItem {
-        val extras = android.os.Bundle().apply { putString(EXTRA_CACHE_KEY, cacheKey) }
+        val extras = android.os.Bundle().apply {
+            putString(EXTRA_CACHE_KEY, cacheKey)
+            if (!track.remoteId.isNullOrBlank()) putString(PlayerExtras.REMOTE_ID, track.remoteId)
+        }
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
@@ -1120,18 +1186,22 @@ class Media3Player(
         val fallbackStreamUrl = rid?.let { snap.api?.streamUrl(it, desired) }
             ?: track.streamUrl.orEmpty()
 
-        // 1. Permanent local download wins.
-        rid?.let { id ->
-            downloads.get(id)?.let { d ->
-                val mismatch = d.durationSec > 40 && track.durationSec > 40 &&
-                    kotlin.math.abs(d.durationSec - track.durationSec) > 30
-                if (!mismatch && d.file().exists()) {
-                    return d.uri() to PlaybackCache.cacheKey(id, "local")
+        val localRefreshPending = rid?.let { replacedStore.isLocalRefreshPending(it) } == true
+
+        // 1. Permanent local download wins (unless a fresh server replacement is still re-downloading).
+        if (!localRefreshPending) {
+            rid?.let { id ->
+                downloads.get(id)?.let { d ->
+                    val mismatch = d.durationSec > 40 && track.durationSec > 40 &&
+                        kotlin.math.abs(d.durationSec - track.durationSec) > 30
+                    if (!mismatch && d.file().exists()) {
+                        return d.uri() to PlaybackCache.cacheKey(id, "local")
+                    }
                 }
             }
-        }
-        downloads.localUriFor(track.streamUrl)?.let { uri ->
-            return uri to PlaybackCache.cacheKey(rid ?: track.id.toString(), "local")
+            downloads.localUriFor(track.streamUrl)?.let { uri ->
+                return uri to PlaybackCache.cacheKey(rid ?: track.id.toString(), "local")
+            }
         }
 
         // 2. Local-first cache check using pre-snapshotted keys (avoids lock storms on big queues).

@@ -2,21 +2,20 @@ package org.dueattendant149.kwhale
 
 import android.app.Application
 import android.provider.Settings
-import androidx.glance.appwidget.updateAll
 import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.dueattendant149.kwhale.analytics.EventTracker
 import org.dueattendant149.kwhale.data.ApiReactionGateway
 import org.dueattendant149.kwhale.data.ContentCache
 import org.dueattendant149.kwhale.data.LibraryRepository
+import org.dueattendant149.kwhale.data.ReplacedTrackStore
 import org.dueattendant149.kwhale.data.SearchSession
 import org.dueattendant149.kwhale.data.toApiStub
 import org.dueattendant149.kwhale.update.AppUpdater
@@ -25,15 +24,17 @@ import org.dueattendant149.kwhale.download.DownloadObserver
 import org.dueattendant149.kwhale.download.DownloadQueueStore
 import org.dueattendant149.kwhale.download.DownloadStore
 import org.dueattendant149.kwhale.download.Downloads
+import org.dueattendant149.kwhale.model.Track
 import java.io.File
 import org.dueattendant149.kwhale.network.ApiConfig
 import org.dueattendant149.kwhale.network.ApiFactory
 import org.dueattendant149.kwhale.network.HostPolicyInterceptor
 import org.dueattendant149.kwhale.network.KwhaleApi
 import org.dueattendant149.kwhale.network.model.Config
+import org.dueattendant149.kwhale.network.model.ReplacedTrackEntry
 import org.dueattendant149.kwhale.player.Media3Player
+import org.dueattendant149.kwhale.player.PlaybackCache
 import org.dueattendant149.kwhale.widget.PlayerSnapshotStore
-import org.dueattendant149.kwhale.widget.PlayerWidget
 import java.util.UUID
 
 class KwhaleApp : Application() {
@@ -92,6 +93,9 @@ class KwhaleApp : Application() {
     lateinit var widgetSnapshot: PlayerSnapshotStore
         private set
 
+    lateinit var replacedTracks: ReplacedTrackStore
+        private set
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onTrimMemory(level: Int) {
@@ -108,11 +112,13 @@ class KwhaleApp : Application() {
         downloads = DownloadStore(this)
         downloadQueue = DownloadQueueStore(File(filesDir, "download-queue-v1.json"))
         widgetSnapshot = PlayerSnapshotStore(this)
+        replacedTracks = ReplacedTrackStore(this)
         initApiAndEvents(settings.apiBaseUrl)
         library = LibraryRepository(
             apiProvider = { api },
             cache = cache,
             scope = appScope,
+            onTracksReplaced = { entries -> handleReplacedTracks(entries) },
         )
         cache.onLibraryInvalidated = { library.markStale() }
         cache.onCollectionsInvalidated = { library.markCollectionsStale() }
@@ -133,20 +139,51 @@ class KwhaleApp : Application() {
             },
         )
 
-        appScope.launch {
-            player.state
-                .map { Triple(it.current, it.isPlaying, it.current?.coverUrl) }
-                .distinctUntilChanged()
-                .collect { (track, isPlaying, _) ->
-                    if (track != null) {
-                        widgetSnapshot.save(track, isPlaying)
-                    } else {
-                        // Keep the last track visible on the widget, just paused.
-                        widgetSnapshot.setPlaying(false)
-                    }
-                    runCatching { PlayerWidget.syncAll(this@KwhaleApp) }
+        // Widget snapshot & updates are owned solely by PlaybackService's ExoPlayer listener
+        // (running in serviceScope) — no duplicate writer from Application/UI player state.
+    }
+
+    /**
+     * Handle `replacedTracks` from `/library/revision`:
+     *  1) persist 14-day X-Bypass-Edge TTL + pending-local markers first;
+     *  2) evict streaming PlaybackCache entries (`evictTrack`);
+     *  3) quietly re-enqueue offline downloads with `replaceExisting=true` and Edge bypass;
+     *  4) advance `lastHandledReplaceAt` watermark last (crash-safe & idempotent).
+     */
+    private suspend fun handleReplacedTracks(entries: List<ReplacedTrackEntry>) {
+        val fresh = replacedTracks.filterUnseen(entries)
+        if (fresh.isEmpty()) return
+
+        val offlineTracks = withContext(Dispatchers.IO) {
+            fresh.mapNotNull { e ->
+                val d = downloads.get(e.trackId)?.takeIf { it.file().exists() } ?: return@mapNotNull null
+                e.trackId to Track(
+                    id = d.remoteId.toLongOrNull() ?: d.remoteId.hashCode().toLong(),
+                    title = d.title,
+                    artist = d.artist,
+                    // Intentional version replacement may change duration (e.g. slowed -> original).
+                    durationSec = 0,
+                    streamUrl = d.streamUrl,
+                    coverUrl = d.coverUrl,
+                    remoteId = d.remoteId,
+                )
+            }
+        }
+        val offlineIds = offlineTracks.map { it.first }.toSet()
+        replacedTracks.prepareReplacements(fresh, offlineRemoteIds = offlineIds)
+
+        withContext(Dispatchers.IO) {
+            runCatching { PlaybackCache.get(this@KwhaleApp, settings.cacheLimitMb) }
+                .onSuccess { pc ->
+                    for (e in fresh) runCatching { pc.evictTrack(e.trackId) }
                 }
         }
+
+        for ((_, track) in offlineTracks) {
+            runCatching { Downloads.enqueue(this@KwhaleApp, track, replaceExisting = true) }
+        }
+
+        replacedTracks.markHandled(fresh)
     }
 
     fun reconfigureApi(newBaseUrl: String) {

@@ -25,6 +25,7 @@ data class DownloadQueueItem(
     val progressPercent: Int = 0,
     val attempts: Int = 0,
     val errorMessage: String? = null,
+    val replaceExisting: Boolean = false,
 ) {
     fun toUiTrack(): Track = Track(
         id = remoteId.toLongOrNull() ?: remoteId.hashCode().toLong(),
@@ -97,6 +98,7 @@ class DownloadQueueStore(
                             progressPercent = 0,
                             attempts = 0,
                             errorMessage = null,
+                            replaceExisting = replaceExisting || existing.replaceExisting,
                         )
                         addedCount++
                     }
@@ -110,6 +112,7 @@ class DownloadQueueStore(
                             artist = track.artist,
                             coverUrl = track.coverUrl,
                             durationSec = track.durationSec,
+                            replaceExisting = replaceExisting,
                         ),
                     )
                     addedCount++

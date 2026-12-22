@@ -105,6 +105,35 @@ class LibraryAndDownloadTest {
     }
 
     @Test
+    fun `DownloadQueueStore replaceExisting re-enqueues downloaded tracks and persists flag`() {
+        val dir = createTempDirectory("kwhale-dlq-replace").toFile()
+        try {
+            val file = File(dir, "queue.json")
+            val store = DownloadQueueStore(file)
+            val batch = listOf(uiTrack("111"), uiTrack("222"))
+
+            // Without replaceExisting already-downloaded tracks are skipped
+            assertEquals(0, store.enqueueBatch(batch, alreadyDownloadedIds = setOf("111", "222")))
+
+            // With replaceExisting=true they are queued with replaceExisting flag set
+            val added = store.enqueueBatch(batch, alreadyDownloadedIds = setOf("111", "222"), replaceExisting = true)
+            assertEquals(2, added)
+            assertEquals(true, store.find("111")?.replaceExisting)
+            assertEquals(true, store.find("222")?.replaceExisting)
+
+            // Survives JSON reload
+            val reloaded = DownloadQueueStore(file)
+            assertEquals(true, reloaded.find("111")?.replaceExisting)
+
+            // Re-enqueueing without replaceExisting while queued must NOT clear an existing replace request
+            store.enqueueBatch(listOf(uiTrack("111")), alreadyDownloadedIds = emptySet(), replaceExisting = false)
+            assertEquals(true, store.find("111")?.replaceExisting)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `validateUploadSize enforces limit cleanly`() {
         validateUploadSize(1024L * 1024L, 100L * 1024L * 1024L)
         val tooBig = runCatching { validateUploadSize(120L * 1024L * 1024L, 100L * 1024L * 1024L) }.exceptionOrNull()

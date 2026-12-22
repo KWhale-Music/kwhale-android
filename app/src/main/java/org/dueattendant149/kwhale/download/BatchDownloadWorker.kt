@@ -33,9 +33,9 @@ class BatchDownloadWorker(
                 continue
             }
 
-            // Skip if file already appeared on disk (e.g. finished in parallel).
+            // Skip if file already appeared on disk (unless explicit replaceExisting re-download).
             val existing = store.get(next.remoteId)
-            if (existing != null && existing.file().exists()) {
+            if (existing != null && existing.file().exists() && !next.replaceExisting) {
                 queue.markCompleted(next.remoteId)
                 continue
             }
@@ -63,6 +63,7 @@ class BatchDownloadWorker(
                     artist = next.artist,
                     coverUrl = next.coverUrl,
                     durationSec = next.durationSec,
+                    replaceExisting = next.replaceExisting,
                     onProgress = { percent ->
                         queue.updateProgress(next.remoteId, percent)
                         val now = SystemClock.elapsedRealtime()

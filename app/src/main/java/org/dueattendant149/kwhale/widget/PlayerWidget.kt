@@ -1,5 +1,6 @@
 package org.dueattendant149.kwhale.widget
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -16,8 +17,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.toBitmap
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -41,7 +46,6 @@ import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.background
-import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -64,14 +68,22 @@ import androidx.glance.unit.ColorProvider
 import coil.Coil
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.MainActivity
 import org.dueattendant149.kwhale.R
 import org.dueattendant149.kwhale.design.ThemeMode
+import org.dueattendant149.kwhale.player.PlaybackCache
+import org.dueattendant149.kwhale.player.PlaybackService
 import org.dueattendant149.kwhale.player.WidgetControlAction
+import org.dueattendant149.kwhale.player.mediaItemWithExtras
+import kotlin.coroutines.resume
 
 /**
  * Home-screen player widget with reactive Glance state, cover-tinted radial
@@ -107,10 +119,10 @@ class PlayerWidget : GlanceAppWidget() {
         )
 
         provideContent {
-            val prefs = currentState<Preferences>()
-            val title = prefs[KEY_TITLE] ?: resolved.title
-            val artist = prefs[KEY_ARTIST] ?: resolved.artist
-            val isPlaying = prefs[KEY_PLAYING] ?: resolved.isPlaying
+            // `resolved` comes from PlaybackService's live snapshot and matches `assets` cover.
+            val title = resolved.title
+            val artist = resolved.artist
+            val isPlaying = resolved.isPlaying
 
             val widgetSize = LocalSize.current
             val compact = widgetSize.width < 230.dp || widgetSize.height < 96.dp
@@ -267,10 +279,21 @@ class PlayerWidget : GlanceAppWidget() {
         url: String?,
         darkTheme: Boolean,
     ): WidgetVisuals {
+        val cacheKey = "$darkTheme|${url.orEmpty()}"
+        synchronized(visualsCache) {
+            val hit = visualsCache[cacheKey]
+            if (hit != null) {
+                // Keep misses briefly (60s) so offline/error covers never re-run network on every tap.
+                if (hit.second.cover != null || System.currentTimeMillis() - hit.first < 60_000L) {
+                    return hit.second
+                }
+            }
+        }
+
         val rawCover = if (url.isNullOrBlank()) {
             null
         } else {
-            withTimeoutOrNull(3_000) {
+            withTimeoutOrNull(2_000) {
                 withContext(Dispatchers.IO) {
                     org.dueattendant149.kwhale.util.suspendRunCatching {
                         val result = Coil.imageLoader(context).execute(
@@ -286,7 +309,7 @@ class PlayerWidget : GlanceAppWidget() {
                 }
             }
         }
-        return withContext(Dispatchers.Default) {
+        val visuals = withContext(Dispatchers.Default) {
             val useDarkBackdrop = rawCover != null || darkTheme
             val palette = extractPalette(rawCover, darkTheme = useDarkBackdrop)
             val roundedCover = rawCover?.let { roundBitmap(it, it.width * 0.19f) }
@@ -301,6 +324,10 @@ class PlayerWidget : GlanceAppWidget() {
                 controlTint = if (useDarkBackdrop) Color(0xF5FFFFFF) else Color(0xFF1C202B),
             )
         }
+        synchronized(visualsCache) {
+            visualsCache[cacheKey] = System.currentTimeMillis() to visuals
+        }
+        return visuals
     }
 
     private fun extractPalette(bitmap: Bitmap?, darkTheme: Boolean): WidgetPalette {
@@ -489,36 +516,23 @@ class PlayerWidget : GlanceAppWidget() {
                 ) == Configuration.UI_MODE_NIGHT_YES
         }
 
+        private val syncMutex = Mutex()
+        private val lastRenderedSignature = mutableMapOf<String, String>()
+        private val visualsCache = object : LinkedHashMap<String, Pair<Long, WidgetVisuals>>(12, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, Pair<Long, WidgetVisuals>>?,
+            ): Boolean = size > 8
+        }
+
         private suspend fun resolveWidgetDisplayState(
             context: Context,
             glanceId: GlanceId? = null,
         ): ResolvedWidgetState {
             val app = context.applicationContext as KwhaleApp
             val darkTheme = isDarkTheme(context, app.settings.themeMode)
-            val loggedIn = app.settings.loggedIn && app.api.session() != null
-            if (!loggedIn) {
-                return ResolvedWidgetState(
-                    title = "KWhale",
-                    artist = "Войдите в аккаунт",
-                    coverUrl = null,
-                    isPlaying = false,
-                    darkTheme = darkTheme,
-                )
-            }
-
+            // PlaybackService writes this snapshot straight from ExoPlayer — single source of truth.
             val snapshot = app.widgetSnapshot.load()
-            val liveState = app.player.state.value
-            val live = liveState.current
-            if (live != null) {
-                return ResolvedWidgetState(
-                    title = live.title,
-                    artist = live.artist,
-                    coverUrl = live.coverUrl,
-                    isPlaying = liveState.isPlaying,
-                    darkTheme = darkTheme,
-                )
-            }
-            if (snapshot != null) {
+            if (snapshot != null && snapshot.title.isNotBlank()) {
                 return ResolvedWidgetState(
                     title = snapshot.title,
                     artist = snapshot.artist,
@@ -541,6 +555,15 @@ class PlayerWidget : GlanceAppWidget() {
                     )
                 }
             }
+            if (!app.settings.loggedIn) {
+                return ResolvedWidgetState(
+                    title = "KWhale",
+                    artist = "Войдите в аккаунт",
+                    coverUrl = null,
+                    isPlaying = false,
+                    darkTheme = darkTheme,
+                )
+            }
             return ResolvedWidgetState(
                 title = "KWhale",
                 artist = "Нет активного трека",
@@ -551,26 +574,56 @@ class PlayerWidget : GlanceAppWidget() {
         }
 
         suspend fun syncAll(context: Context) {
-            val manager = GlanceAppWidgetManager(context)
-            val ids = org.dueattendant149.kwhale.util.suspendRunCatching { manager.getGlanceIds(PlayerWidget::class.java) }.getOrDefault(emptyList())
-            if (ids.isEmpty()) return
-            val resolved = resolveWidgetDisplayState(context)
-            val widget = PlayerWidget()
-            for (gid in ids) {
-                org.dueattendant149.kwhale.util.suspendRunCatching {
-                    updateAppWidgetState(context, PreferencesGlanceStateDefinition, gid) { prefs ->
-                        prefs.toMutablePreferences().apply {
-                            this[KEY_TITLE] = resolved.title
-                            this[KEY_ARTIST] = resolved.artist
-                            if (resolved.coverUrl != null) {
-                                this[KEY_COVER] = resolved.coverUrl
-                            } else {
-                                remove(KEY_COVER)
+            syncMutex.withLock {
+                val manager = GlanceAppWidgetManager(context)
+                val ids = org.dueattendant149.kwhale.util.suspendRunCatching {
+                    manager.getGlanceIds(PlayerWidget::class.java)
+                }.getOrDefault(emptyList())
+                val liveKeys = ids.map { it.toString() }.toSet()
+                lastRenderedSignature.keys.retainAll(liveKeys)
+                if (ids.isEmpty()) return@withLock
+
+                // Read snapshot INSIDE the lock so a queued call never pushes an older state over a newer one.
+                val resolved = resolveWidgetDisplayState(context)
+                val signature = listOf(
+                    resolved.title,
+                    resolved.artist,
+                    resolved.coverUrl.orEmpty(),
+                    resolved.isPlaying.toString(),
+                    resolved.darkTheme.toString(),
+                ).joinToString("|")
+                val widget = PlayerWidget()
+                for (gid in ids) {
+                    org.dueattendant149.kwhale.util.suspendRunCatching {
+                        val cur = getAppWidgetState<Preferences>(
+                            context,
+                            PreferencesGlanceStateDefinition,
+                            gid,
+                        )
+                        val prefsMatch = cur[KEY_TITLE] == resolved.title &&
+                            cur[KEY_ARTIST] == resolved.artist &&
+                            cur[KEY_PLAYING] == resolved.isPlaying &&
+                            cur[KEY_COVER] == resolved.coverUrl
+                        if (!prefsMatch) {
+                            updateAppWidgetState(context, PreferencesGlanceStateDefinition, gid) { prefs ->
+                                prefs.toMutablePreferences().apply {
+                                    this[KEY_TITLE] = resolved.title
+                                    this[KEY_ARTIST] = resolved.artist
+                                    if (resolved.coverUrl != null) {
+                                        this[KEY_COVER] = resolved.coverUrl
+                                    } else {
+                                        remove(KEY_COVER)
+                                    }
+                                    this[KEY_PLAYING] = resolved.isPlaying
+                                }
                             }
-                            this[KEY_PLAYING] = resolved.isPlaying
+                        }
+                        val key = gid.toString()
+                        if (lastRenderedSignature[key] != signature || !prefsMatch) {
+                            widget.update(context, gid)
+                            lastRenderedSignature[key] = signature
                         }
                     }
-                    widget.update(context, gid)
                 }
             }
         }
@@ -608,12 +661,115 @@ class PlayerWidgetReceiver : GlanceAppWidgetReceiver() {
 
 private suspend fun handleTransportAction(context: Context, action: WidgetControlAction) {
     val app = context.applicationContext as KwhaleApp
-    if (!app.settings.loggedIn || app.api.session() == null) {
-        PlayerWidget.syncAll(context)
-        return
+    // Bind a dedicated MediaController straight to PlaybackService (runs inside PlaybackService's
+    // process on ExoPlayer via session binder; bindService is allowed from background and does not
+    // depend on Application's QueuePlanner or on ActionCallback lifetime after return).
+    val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+    val future: ListenableFuture<MediaController> = MediaController.Builder(context, sessionToken).buildAsync()
+    try {
+        val ctrl = withTimeoutOrNull(5_000L) { awaitMediaController(context, future) }
+        if (ctrl != null) {
+            withContext(Dispatchers.Main.immediate) {
+                when (action) {
+                    WidgetControlAction.TOGGLE -> {
+                        if (ctrl.isPlaying) {
+                            ctrl.pause()
+                        } else {
+                            if (ctrl.mediaItemCount == 0) restoreSnapshotQueue(app, ctrl)
+                            if (ctrl.playbackState == Player.STATE_ENDED) ctrl.seekToDefaultPosition(0)
+                            if (ctrl.playbackState == Player.STATE_IDLE && ctrl.mediaItemCount > 0) ctrl.prepare()
+                            ctrl.play()
+                        }
+                    }
+                    WidgetControlAction.NEXT -> {
+                        if (ctrl.mediaItemCount == 0) {
+                            restoreSnapshotQueue(app, ctrl)
+                        } else if (ctrl.hasNextMediaItem()) {
+                            ctrl.seekToNextMediaItem()
+                        } else {
+                            ctrl.seekToDefaultPosition(0)
+                        }
+                    }
+                    WidgetControlAction.PREVIOUS -> {
+                        if (ctrl.mediaItemCount == 0) {
+                            restoreSnapshotQueue(app, ctrl)
+                        } else if (app.settings.previousRestartsTrack && ctrl.currentPosition > 3_000L) {
+                            ctrl.seekTo(0L)
+                        } else if (ctrl.hasPreviousMediaItem()) {
+                            ctrl.seekToPreviousMediaItem()
+                        } else {
+                            ctrl.seekTo(0L)
+                        }
+                    }
+                }
+            }
+        }
+    } finally {
+        MediaController.releaseFuture(future)
     }
-    app.player.handleWidgetAction(action, app.widgetSnapshot.loadLastTrack())
-    PlayerWidget.syncAll(context)
+    runCatching { PlayerWidget.syncAll(context) }
+}
+
+private suspend fun awaitMediaController(
+    context: Context,
+    future: ListenableFuture<MediaController>,
+): MediaController? = suspendCancellableCoroutine { cont ->
+    future.addListener(
+        {
+            val c = runCatching { future.get() }.getOrNull()
+            if (cont.isActive) cont.resume(c)
+        },
+        ContextCompat.getMainExecutor(context),
+    )
+    cont.invokeOnCancellation { future.cancel(true) }
+}
+
+private fun restoreSnapshotQueue(app: KwhaleApp, ctrl: MediaController) {
+    val snap = app.widgetSnapshot.load() ?: return
+    val rid = snap.remoteId
+    val q = app.settings.streamQuality.lowercase().let {
+        if (it in setOf("high", "normal", "low")) it else "high"
+    }
+    val item = if (rid != null) {
+        val local = app.downloads.get(rid)?.takeIf {
+            !app.replacedTracks.isLocalRefreshPending(rid) && it.file().exists()
+        }
+        if (local != null) {
+            mediaItemWithExtras(
+                mediaId = snap.trackId.toString(),
+                uri = local.uri().toString(),
+                cacheKey = PlaybackCache.cacheKey(rid, "local"),
+                remoteId = rid,
+                title = snap.title,
+                artist = snap.artist,
+                coverUrl = snap.coverUrl,
+            )
+        } else {
+            mediaItemWithExtras(
+                mediaId = snap.trackId.toString(),
+                uri = app.api.streamUrl(rid, q),
+                cacheKey = PlaybackCache.cacheKey(rid, q),
+                remoteId = rid,
+                title = snap.title,
+                artist = snap.artist,
+                coverUrl = snap.coverUrl,
+            )
+        }
+    } else {
+        val last = app.widgetSnapshot.loadLastTrack()
+        val uri = last?.streamUrl?.takeIf { it.isNotBlank() } ?: return
+        mediaItemWithExtras(
+            mediaId = snap.trackId.toString(),
+            uri = uri,
+            cacheKey = "widget-restore-${snap.trackId}",
+            remoteId = null,
+            title = snap.title,
+            artist = snap.artist,
+            coverUrl = snap.coverUrl,
+        )
+    }
+    ctrl.setMediaItem(item)
+    ctrl.prepare()
 }
 
 class TogglePlaybackAction : ActionCallback {

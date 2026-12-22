@@ -1,5 +1,6 @@
 package org.dueattendant149.kwhale.player
 
+import android.net.Uri
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -19,6 +20,8 @@ class AuthHttpDataSourceFactory(
     /** Called before each open to proactively refresh an almost-expired JWT. */
     private val refreshIfExpiring: (() -> Unit)? = null,
     private val consumeBypassEdge: () -> Boolean = { false },
+    /** Persistent per-track Edge bypass (e.g. replacedTracks -> 14-day X-Bypass-Edge window). */
+    private val shouldBypassEdgeForUri: (Uri) -> Boolean = { false },
     private val delegate: HttpDataSource.Factory = DefaultHttpDataSource.Factory(),
 ) : HttpDataSource.Factory {
 
@@ -35,7 +38,9 @@ class AuthHttpDataSourceFactory(
                     )
                 }
                 refreshIfExpiring?.invoke()
-                val bypassEdge = consumeBypassEdge()
+                val oneShotBypass = consumeBypassEdge()
+                val uriBypass = runCatching { shouldBypassEdgeForUri(dataSpec.uri) }.getOrDefault(false)
+                val bypassEdge = oneShotBypass || uriBypass
 
                 fun authorized(spec: DataSpec, forceFreshEdge: Boolean = bypassEdge): DataSpec {
                     val token = tokenProvider()

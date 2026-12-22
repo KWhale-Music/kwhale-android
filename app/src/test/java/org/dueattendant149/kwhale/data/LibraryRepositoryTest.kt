@@ -182,6 +182,45 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun `replacedTracks triggers callback on unchanged revisions without forcing pagination`() = runBlocking {
+        val cachedTracks = listOf("10", "11").map { apiTrack(it) }
+        val store = InMemoryLibraryStore(
+            LibrarySnapshot(
+                tracks = cachedTracks,
+                totalTracks = 2,
+                syncedAtMs = fakeNowMs,
+                revision = "rev_1",
+                tracksRevision = "trk_1",
+                collectionsRevision = "col_1",
+                hasCompleteSync = true,
+            ),
+        )
+        val received = mutableListOf<org.dueattendant149.kwhale.network.model.ReplacedTrackEntry>()
+        val api = ApiFactory.createInMemory(
+            ApiConfig(baseUrl = baseUrl, clientVersion = "test", deviceId = "test"),
+        )
+        val repo = LibraryRepository(
+            apiProvider = { api },
+            store = store,
+            scope = repoScope,
+            nowMs = { fakeNowMs },
+            checkCooldownMs = 5_000L,
+            onTracksReplaced = { entries -> received.addAll(entries) },
+        )
+        fakeNowMs += 20_000L
+
+        enqueue(
+            """{"revision":"rev_1","tracksRevision":"trk_1","collectionsRevision":"col_1","totalTracks":2,"playlistCount":0,"albumCount":0,"replacedTracks":[{"trackId":"10","replacedAt":"2026-12-22T21:00:00Z"}]}""",
+        )
+        val res = repo.ensureSynced(force = false)
+        assertTrue(res.isSuccess)
+        assertEquals(listOf("/v1/library/revision"), requestPaths())
+        assertEquals(1, received.size)
+        assertEquals("10", received[0].trackId)
+        assertEquals("2026-12-22T21:00:00Z", received[0].replacedAt)
+    }
+
+    @Test
     fun `collections-only diff skips track pagination completely`() = runBlocking {
         val cachedTracks = (1..120).map { apiTrack(it.toString()) }
         val store = InMemoryLibraryStore(

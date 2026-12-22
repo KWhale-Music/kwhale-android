@@ -1806,6 +1806,13 @@ components:
         matched: { type: integer }
         total: { type: integer }
 
+    ReplacedTrackEntry:
+      type: object
+      required: [trackId, replacedAt]
+      properties:
+        trackId: { type: string }
+        replacedAt: { type: string, format: date-time }
+
     LibraryRevision:
       type: object
       required: [revision, tracksRevision, collectionsRevision, totalTracks, playlistCount, albumCount]
@@ -1816,6 +1823,9 @@ components:
         totalTracks: { type: integer }
         playlistCount: { type: integer }
         albumCount: { type: integer }
+        replacedTracks:
+          type: array
+          items: { $ref: '#/components/schemas/ReplacedTrackEntry' }
 
     LikeAllResult:
       type: object

@@ -522,6 +522,7 @@ class KwhaleApi(
         destination: java.io.File,
         onProgress: (downloaded: Long, total: Long?) -> Unit = { _, _ -> },
         quality: String = "original",
+        bypassEdge: Boolean = false,
     ) = client.download(
         "/tracks/$trackId/download",
         destination,
@@ -531,6 +532,7 @@ class KwhaleApi(
         } else {
             emptyMap()
         },
+        headers = if (bypassEdge) mapOf("X-Bypass-Edge" to "1") else emptyMap(),
     )
 
     private fun query(cursor: String?, limit: Int?): Map<String, String?> =

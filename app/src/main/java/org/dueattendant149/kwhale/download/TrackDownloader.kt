@@ -41,6 +41,7 @@ internal object TrackDownloader {
         artist: String,
         coverUrl: String?,
         durationSec: Int,
+        replaceExisting: Boolean = false,
         onProgress: (percent: Int) -> Unit,
     ): DownloadedTrack {
         val store = app.downloads
@@ -61,6 +62,7 @@ internal object TrackDownloader {
                     onProgress(percent)
                 },
                 quality = reqQuality,
+                bypassEdge = replaceExisting || app.replacedTracks.shouldBypassEdge(remoteId),
             )
             val ext = extForMime(mime)
             val finalDest = File(dir, "$safeId.$ext")
@@ -70,9 +72,10 @@ internal object TrackDownloader {
                 tempDest.delete()
             }
 
-            // Content identity check: reject truncated/mislabeled recordings.
+            // Content identity check: skip duration gate on intentional version replacement
+            // (wrong_version fixes legitimately change track duration beyond tolerance).
             val measuredSec = measuredDurationSec(finalDest)
-            if (measuredSec > 0 && durationSec > MIN_RELIABLE_DURATION_SEC &&
+            if (!replaceExisting && measuredSec > 0 && durationSec > MIN_RELIABLE_DURATION_SEC &&
                 kotlin.math.abs(measuredSec - durationSec) > DURATION_TOLERANCE_SEC
             ) {
                 finalDest.delete()
@@ -91,6 +94,17 @@ internal object TrackDownloader {
                 bytes = finalDest.length(),
             )
             store.save(saved)
+            app.replacedTracks.markLocalRefreshed(remoteId)
+            // Clean up stale files with a different extension from before replacement
+            // (e.g. old .mp3 after switching to .flac) — DownloadStore now points to finalDest.
+            runCatching {
+                dir.listFiles()
+                    ?.filter { f ->
+                        f.isFile && f.name.startsWith("$safeId.") &&
+                            f.name != finalDest.name && f.name != tempDest.name
+                    }
+                    ?.forEach { stale -> stale.delete() }
+            }
             // Avoid keeping a duplicate streaming cache entry once permanently downloaded.
             runCatching { org.dueattendant149.kwhale.player.PlaybackCache.get(context, app.settings.cacheLimitMb).evictTrack(remoteId) }
             return saved

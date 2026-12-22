@@ -202,8 +202,9 @@ class ApiClient(
         destination: File,
         onProgress: (downloaded: Long, total: Long?) -> Unit = { _, _ -> },
         query: Map<String, String?> = emptyMap(),
+        headers: Map<String, String> = emptyMap(),
     ): String? = withContext(Dispatchers.IO) {
-        val request = buildRequest("GET", path, null, query)
+        val request = buildRequest("GET", path, null, query, headers)
         authenticatedClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw problem(response.code, response.body?.string().orEmpty())

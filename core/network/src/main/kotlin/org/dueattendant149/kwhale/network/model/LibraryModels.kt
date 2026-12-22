@@ -29,6 +29,12 @@ data class PlaylistReorder(
 )
 
 @Serializable
+data class ReplacedTrackEntry(
+    val trackId: String,
+    val replacedAt: String,
+)
+
+@Serializable
 data class LibraryRevision(
     val revision: String,
     val tracksRevision: String,
@@ -36,6 +42,7 @@ data class LibraryRevision(
     val totalTracks: Int = 0,
     val playlistCount: Int = 0,
     val albumCount: Int = 0,
+    val replacedTracks: List<ReplacedTrackEntry> = emptyList(),
 )
 
 @Serializable

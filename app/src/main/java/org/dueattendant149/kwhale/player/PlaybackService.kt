@@ -22,22 +22,38 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.MainActivity
 import org.dueattendant149.kwhale.R
+import org.dueattendant149.kwhale.data.toUi
+import org.dueattendant149.kwhale.model.Track
+import org.dueattendant149.kwhale.widget.PlayerWidget
 
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var exoPlayer: ExoPlayer? = null
     private var prefetcher: QueuePrefetcher? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Current track straight from ExoPlayer — independent of UI MediaController/QueuePlanner. */
+    private val currentUiTrack = MutableStateFlow<Track?>(null)
+    private var widgetPushJob: Job? = null
+
+    private val exoStateListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            publishFromExoPlayer()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -49,6 +65,7 @@ class PlaybackService : MediaSessionService() {
             refreshToken = { stale -> app.api.refreshSession(stale) },
             refreshIfExpiring = { app.api.ensureFreshSession(60L) },
             consumeBypassEdge = { app.player.consumeEdgeBypassOnOpen() },
+            shouldBypassEdgeForUri = { uri -> app.replacedTracks.shouldBypassStreamUri(uri.toString()) },
             delegate = OkHttpDataSource.Factory(mediaClient),
         )
         val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
@@ -92,6 +109,8 @@ class PlaybackService : MediaSessionService() {
                 )
                 setHandleAudioBecomingNoisy(true)
             }
+        this.exoPlayer = exoPlayer
+        exoPlayer.addListener(exoStateListener)
 
         prefetcher = QueuePrefetcher(
             context = this,
@@ -135,7 +154,9 @@ class PlaybackService : MediaSessionService() {
                 args: Bundle,
             ): ListenableFuture<SessionResult> {
                 if (customCommand.customAction == ACTION_TOGGLE_LIKE) {
-                    app.player.state.value.current?.let { track ->
+                    // Read from ExoPlayer-backed state, never app.player.state (planner may be empty).
+                    val track = currentUiTrack.value ?: buildUiTrackFromExoPlayer(app, exoPlayer)
+                    if (track != null && !track.remoteId.isNullOrBlank()) {
                         app.reactions.toggleLike(track, surface = "notification")
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -151,14 +172,14 @@ class PlaybackService : MediaSessionService() {
 
         serviceScope.launch {
             combine(
-                app.player.state.map { it.current },
+                currentUiTrack,
                 app.reactions.likedOverrides,
             ) { track, overrides ->
-                if (track == null || track.remoteId.isNullOrBlank()) {
+                val rid = track?.remoteId
+                if (track == null || rid.isNullOrBlank()) {
                     null
                 } else {
-                    val key = track.remoteId ?: track.id.toString()
-                    app.reactions.isLiked(key, track.isLiked, overrides)
+                    app.reactions.isLiked(rid, track.isLiked, overrides)
                 }
             }
                 .distinctUntilChanged()
@@ -172,6 +193,41 @@ class PlaybackService : MediaSessionService() {
                     session.setMediaButtonPreferences(buttons)
                     session.setCustomLayout(buttons)
                 }
+        }
+
+        // Initial snapshot sync from ExoPlayer (if anything was already loaded).
+        publishFromExoPlayer()
+    }
+
+    private fun buildUiTrackFromExoPlayer(app: KwhaleApp, player: ExoPlayer?): Track? {
+        val item = player?.currentMediaItem ?: return null
+        val rid = remoteIdFromMediaItem(item)
+        val libTrack = rid?.let { id -> app.library.state.value.tracks.firstOrNull { it.id == id } }
+        if (libTrack != null) {
+            return libTrack.toUi(app.api, isOfflineCached = app.downloads.get(libTrack.id) != null)
+        }
+        val serverLiked = rid?.let { id ->
+            app.reactions.likedOverrides.value[id] ?: app.library.state.value.tracks
+                .firstOrNull { it.id == id }?.isLiked ?: false
+        } ?: false
+        return fallbackTrackFromMediaItem(item, player.duration, serverLiked)
+    }
+
+    private fun publishFromExoPlayer() {
+        val p = exoPlayer ?: return
+        val app = application as KwhaleApp
+        val track = buildUiTrackFromExoPlayer(app, p)
+        currentUiTrack.value = track
+        if (track != null) {
+            app.widgetSnapshot.save(track, p.isPlaying)
+        } else {
+            app.widgetSnapshot.setPlaying(false)
+        }
+        // Debounce bursts of ExoPlayer events so Glance sees one coherent update per change.
+        widgetPushJob?.cancel()
+        widgetPushJob = serviceScope.launch {
+            delay(100L)
+            runCatching { PlayerWidget.syncAll(applicationContext) }
         }
     }
 
@@ -200,6 +256,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        exoPlayer?.removeListener(exoStateListener)
         serviceScope.cancel()
         prefetcher?.release()
         prefetcher = null
@@ -207,6 +264,7 @@ class PlaybackService : MediaSessionService() {
             player.release()
             release()
         }
+        exoPlayer = null
         mediaSession = null
         super.onDestroy()
     }

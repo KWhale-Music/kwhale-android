@@ -18,6 +18,7 @@ import org.dueattendant149.kwhale.network.KwhaleApi
 import org.dueattendant149.kwhale.network.model.Album as ApiAlbum
 import org.dueattendant149.kwhale.network.model.LibraryRevision
 import org.dueattendant149.kwhale.network.model.Playlist as ApiPlaylist
+import org.dueattendant149.kwhale.network.model.ReplacedTrackEntry
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
 import org.dueattendant149.kwhale.network.model.TracksPage
 
@@ -154,14 +155,20 @@ class LibraryRepository(
     private val scope: CoroutineScope,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val checkCooldownMs: Long = DEFAULT_CHECK_COOLDOWN_MS,
+    private val onTracksReplaced: (suspend (List<ReplacedTrackEntry>) -> Unit)? = null,
 ) {
     constructor(
         apiProvider: () -> KwhaleApi,
         cache: ContentCache,
         scope: CoroutineScope,
-    ) : this(apiProvider, ContentCacheLibraryStore(cache), scope)
+        onTracksReplaced: (suspend (List<ReplacedTrackEntry>) -> Unit)? = null,
+    ) : this(apiProvider, ContentCacheLibraryStore(cache), scope, onTracksReplaced = onTracksReplaced)
 
     private val syncMutex = Mutex()
+    private val replacedDispatchMutex = Mutex()
+
+    @Volatile
+    private var lastReplacedPollMs: Long = 0L
     private val _state = MutableStateFlow(LibraryState())
     val state: StateFlow<LibraryState> = _state.asStateFlow()
 
@@ -213,12 +220,14 @@ class LibraryRepository(
         preloadFromDisk()
         val snap = _state.value
         if (canSkipCheck(snap, force)) {
+            pollReplacedTracksOnly()
             return Result.success(Unit)
         }
 
         return syncMutex.withLock {
             val latest = _state.value
             if (canSkipCheck(latest, force)) {
+                pollReplacedTracksOnly()
                 return@withLock Result.success(Unit)
             }
 
@@ -241,6 +250,7 @@ class LibraryRepository(
                 }
 
                 val revBefore = runCatching { api.libraryRevision() }.getOrNull()
+                if (revBefore != null) dispatchReplacedTracks(revBefore.replacedTracks)
                 val (playlists, albums) = fetchCollections(api)
                 _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
 
@@ -279,12 +289,46 @@ class LibraryRepository(
         return checkedAt > 0L && (nowMs() - checkedAt) < checkCooldownMs
     }
 
+    /**
+     * Lightweight `/library/revision` fetch (at most once per cooldown window) used when
+     * `ensureSynced` skips full sync because of cooldown — ensures opening Library still
+     * invalidates replaced tracks even right after another library check.
+     */
+    private fun pollReplacedTracksOnly() {
+        if (onTracksReplaced == null) return
+        val now = nowMs()
+        if (lastReplacedPollMs != 0L && (now - lastReplacedPollMs) < checkCooldownMs) return
+        lastReplacedPollMs = now
+        scope.launch {
+            val rev = runCatching { apiProvider().libraryRevision() }.getOrNull() ?: return@launch
+            dispatchReplacedTracks(rev.replacedTracks)
+        }
+    }
+
+    private suspend fun dispatchReplacedTracks(entries: List<ReplacedTrackEntry>) {
+        val cb = onTracksReplaced ?: return
+        if (entries.isEmpty()) return
+        replacedDispatchMutex.withLock {
+            try {
+                cb(entries)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Never let cache eviction/download enqueue break library synchronization.
+            }
+        }
+    }
+
     private suspend fun handleRevisionCheck(
         api: KwhaleApi,
         latest: LibraryState,
         rev: LibraryRevision,
         epochBefore: Long,
     ): Result<Unit> {
+        // Must run BEFORE `tracksSame && collectionsSame` early returns: replacedTracks
+        // intentionally does not bump tracksRevision (avoids full track pagination).
+        dispatchReplacedTracks(rev.replacedTracks)
+
         val tracksSame = latest.tracksRevision != null && rev.tracksRevision == latest.tracksRevision
         val collectionsSame = !latest.collectionsStale &&
             latest.collectionsRevision != null &&
