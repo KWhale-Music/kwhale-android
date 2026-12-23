@@ -31,14 +31,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.dueattendant149.kwhale.SettingsStore
 import org.dueattendant149.kwhale.analytics.EventTracker
 import org.dueattendant149.kwhale.download.DownloadStore
 import org.dueattendant149.kwhale.model.Track
 import java.util.concurrent.atomic.AtomicBoolean
-
-enum class WidgetControlAction { TOGGLE, NEXT, PREVIOUS }
 
 /**
  * UI-side handle for the Media3 playback service. Playback itself lives in
@@ -604,41 +601,6 @@ class Media3Player(
     }
 
     fun consumeEdgeBypassOnOpen(): Boolean = bypassEdgeOnNextOpen.getAndSet(false)
-
-    suspend fun handleWidgetAction(action: WidgetControlAction, fallbackTrack: Track?) {
-        val ready = controller ?: withTimeoutOrNull(3_000L) { controllerReady.await() }
-        withContext(Dispatchers.Main.immediate) {
-            if (ready == null) return@withContext
-            if (planner.isEmpty) {
-                if (ready.mediaItemCount > 0) {
-                    when (action) {
-                        WidgetControlAction.TOGGLE -> if (ready.isPlaying) ready.pause() else ready.play()
-                        WidgetControlAction.NEXT ->
-                            if (ready.hasNextMediaItem()) ready.seekToNextMediaItem() else ready.seekToDefaultPosition(0)
-                        WidgetControlAction.PREVIOUS ->
-                            if (settings.previousRestartsTrack && ready.currentPosition > 3_000L) {
-                                ready.seekTo(0L)
-                            } else if (ready.hasPreviousMediaItem()) {
-                                ready.seekToPreviousMediaItem()
-                            } else {
-                                ready.seekTo(0L)
-                            }
-                    }
-                    publish()
-                    return@withContext
-                }
-                if (fallbackTrack != null && action == WidgetControlAction.TOGGLE) {
-                    playQueue(listOf(fallbackTrack), surface = "widget")
-                }
-                return@withContext
-            }
-            when (action) {
-                WidgetControlAction.TOGGLE -> toggle()
-                WidgetControlAction.NEXT -> next()
-                WidgetControlAction.PREVIOUS -> previous()
-            }
-        }
-    }
 
     fun retryCurrent() {
         val current = controller ?: return

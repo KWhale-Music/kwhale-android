@@ -5,13 +5,11 @@ import kotlinx.serialization.json.Json
 import org.dueattendant149.kwhale.model.Track
 
 /**
- * Persistent snapshot of the last player state for the home-screen widget.
+ * Persistent last-track record used only by PlaybackService to restore playback when
+ * the service restarts with an empty ExoPlayer queue (widget Play press / resume).
  *
- * The widget can be started by the launcher in a fresh process where the
- * MediaController has not connected yet; reading [org.dueattendant149.kwhale.player.Media3Player.state]
- * there yields an empty queue and the widget used to render only placeholders.
- * The player writes this snapshot on every track/play-state change and the
- * widget reads it even when the app process was killed.
+ * The Glance widget UI itself never reads this store: `provideContent` reads only
+ * Glance `Preferences` written by `WidgetStatePublisher`.
  */
 data class PlayerSnapshot(
     val trackId: Long,

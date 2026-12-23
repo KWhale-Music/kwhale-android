@@ -24,7 +24,7 @@ import org.dueattendant149.kwhale.design.ThemeMode
 import org.dueattendant149.kwhale.design.KwhaleAccents
 import org.dueattendant149.kwhale.design.KwhaleTheme
 import org.dueattendant149.kwhale.ui.KwhaleRoot
-import org.dueattendant149.kwhale.widget.PlayerWidget
+import org.dueattendant149.kwhale.widget.WidgetStatePublisher
 
 class MainActivity : ComponentActivity() {
 
@@ -133,7 +133,11 @@ class MainActivity : ComponentActivity() {
             app.cache.clearAll()
             app.syncCacheUserScope()
             app.widgetSnapshot.clear()
-            runCatching { PlayerWidget.syncAll(this@MainActivity) }
+            try {
+                WidgetStatePublisher.publishEmpty(this@MainActivity)
+            } catch (e: Exception) {
+                android.util.Log.w("KWhaleWidget", "Failed to reset widget on logout", e)
+            }
             startActivity(
                 Intent(this@MainActivity, AuthActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

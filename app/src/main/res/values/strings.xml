@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">KWhale</string>
+    <string name="widget_initial_hint">Нажмите, чтобы открыть плеер</string>
+    <string name="widget_error_fallback_text">Не удалось отрисовать виджет</string>
+    <string name="widget_open_player">Открыть плеер</string>
 </resources>

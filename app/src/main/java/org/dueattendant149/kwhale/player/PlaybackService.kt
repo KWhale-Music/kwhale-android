@@ -3,8 +3,13 @@ package org.dueattendant149.kwhale.player
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -17,15 +22,15 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -35,7 +40,7 @@ import org.dueattendant149.kwhale.MainActivity
 import org.dueattendant149.kwhale.R
 import org.dueattendant149.kwhale.data.toUi
 import org.dueattendant149.kwhale.model.Track
-import org.dueattendant149.kwhale.widget.PlayerWidget
+import org.dueattendant149.kwhale.widget.WidgetStatePublisher
 
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class PlaybackService : MediaSessionService() {
@@ -47,11 +52,18 @@ class PlaybackService : MediaSessionService() {
 
     /** Current track straight from ExoPlayer — independent of UI MediaController/QueuePlanner. */
     private val currentUiTrack = MutableStateFlow<Track?>(null)
-    private var widgetPushJob: Job? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val widgetPlayPauseCommand = SessionCommand(ACTION_WIDGET_PLAY_PAUSE, Bundle.EMPTY)
+    private val widgetNextCommand = SessionCommand(ACTION_WIDGET_NEXT, Bundle.EMPTY)
+    private val widgetPreviousCommand = SessionCommand(ACTION_WIDGET_PREVIOUS, Bundle.EMPTY)
 
     private val exoStateListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             publishFromExoPlayer()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            publishFromExoPlayer(immediate = true)
         }
     }
 
@@ -140,6 +152,9 @@ class PlaybackService : MediaSessionService() {
                 val availableCommands = base.availableSessionCommands
                     .buildUpon()
                     .add(toggleLikeCommand)
+                    .add(widgetPlayPauseCommand)
+                    .add(widgetNextCommand)
+                    .add(widgetPreviousCommand)
                     .build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailablePlayerCommands(base.availablePlayerCommands)
@@ -160,6 +175,12 @@ class PlaybackService : MediaSessionService() {
                         app.reactions.toggleLike(track, surface = "notification")
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                if (customCommand.customAction == ACTION_WIDGET_PLAY_PAUSE ||
+                    customCommand.customAction == ACTION_WIDGET_NEXT ||
+                    customCommand.customAction == ACTION_WIDGET_PREVIOUS
+                ) {
+                    return handleWidgetCommand(app, customCommand.customAction)
                 }
                 return super.onCustomCommand(session, controller, customCommand, args)
             }
@@ -196,7 +217,147 @@ class PlaybackService : MediaSessionService() {
         }
 
         // Initial snapshot sync from ExoPlayer (if anything was already loaded).
-        publishFromExoPlayer()
+        publishFromExoPlayer(immediate = true)
+    }
+
+    /**
+     * Runs widget commands on the main thread directly against ExoPlayer and completes
+     * the future only after both the player call and the Glance Preferences push finish.
+     */
+    private fun handleWidgetCommand(app: KwhaleApp, action: String): ListenableFuture<SessionResult> {
+        val resultFuture = SettableFuture.create<SessionResult>()
+        mainHandler.post {
+            val player = exoPlayer
+            if (player == null) {
+                resultFuture.set(SessionResult(SessionError.ERROR_SESSION_DISCONNECTED))
+                return@post
+            }
+            val commandResult = try {
+                executeWidgetCommand(app, player, action)
+            } catch (t: Throwable) {
+                Log.e("KWhaleWidget", "Widget command failed: $action", t)
+                SessionResult(SessionError.ERROR_UNKNOWN)
+            }
+            serviceScope.launch {
+                try {
+                    WidgetStatePublisher.publishNowFromPlayer(
+                        applicationContext,
+                        player,
+                        coverUrlHint = currentUiTrack.value?.coverUrl,
+                    )
+                } catch (t: Throwable) {
+                    Log.e("KWhaleWidget", "Widget publish after command failed", t)
+                    try {
+                        WidgetStatePublisher.publishError(applicationContext, "Не удалось обновить состояние виджета")
+                    } catch (inner: Throwable) {
+                        Log.w("KWhaleWidget", "Fallback error publish failed", inner)
+                    }
+                } finally {
+                    resultFuture.set(commandResult)
+                }
+            }
+        }
+        return resultFuture
+    }
+
+    private fun executeWidgetCommand(app: KwhaleApp, player: ExoPlayer, action: String): SessionResult {
+        return when (action) {
+            ACTION_WIDGET_PLAY_PAUSE -> {
+                when {
+                    player.isPlaying -> player.pause()
+                    player.mediaItemCount > 0 -> {
+                        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                        if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+                        player.play()
+                    }
+                    else -> {
+                        if (!restoreLastTrackIntoPlayer(app, player)) {
+                            return SessionResult(SessionError.ERROR_INVALID_STATE)
+                        }
+                    }
+                }
+                SessionResult(SessionResult.RESULT_SUCCESS)
+            }
+            ACTION_WIDGET_NEXT -> {
+                if (player.mediaItemCount == 0) {
+                    SessionResult(SessionError.ERROR_INVALID_STATE)
+                } else {
+                    if (player.hasNextMediaItem()) {
+                        player.seekToNextMediaItem()
+                    } else {
+                        player.seekToDefaultPosition(0)
+                    }
+                    SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+            }
+            ACTION_WIDGET_PREVIOUS -> {
+                if (player.mediaItemCount == 0) {
+                    SessionResult(SessionError.ERROR_INVALID_STATE)
+                } else {
+                    if (app.settings.previousRestartsTrack && player.currentPosition > 3_000L) {
+                        player.seekTo(0L)
+                    } else if (player.hasPreviousMediaItem()) {
+                        player.seekToPreviousMediaItem()
+                    } else {
+                        player.seekTo(0L)
+                    }
+                    SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+            }
+            else -> SessionResult(SessionError.ERROR_NOT_SUPPORTED)
+        }
+    }
+
+    private fun restoreLastTrackIntoPlayer(app: KwhaleApp, player: ExoPlayer): Boolean {
+        val track = app.widgetSnapshot.loadLastTrack() ?: return false
+        val rid = track.remoteId?.takeIf { it.isNotBlank() }
+        val stream = track.streamUrl?.takeIf { it.isNotBlank() }
+        val quality = app.settings.streamQuality.lowercase().let {
+            if (it in setOf("high", "normal", "low")) it else "high"
+        }
+        val item: MediaItem = when {
+            rid != null -> {
+                val local = app.downloads.get(rid)?.takeIf { d ->
+                    !app.replacedTracks.isLocalRefreshPending(rid) && d.file().exists()
+                }
+                if (local != null) {
+                    mediaItemWithExtras(
+                        mediaId = track.id.toString(),
+                        uri = local.uri().toString(),
+                        cacheKey = PlaybackCache.cacheKey(rid, "local"),
+                        remoteId = rid,
+                        title = track.title,
+                        artist = track.artist,
+                        coverUrl = track.coverUrl,
+                    )
+                } else {
+                    mediaItemWithExtras(
+                        mediaId = track.id.toString(),
+                        uri = app.api.streamUrl(rid, quality),
+                        cacheKey = PlaybackCache.cacheKey(rid, quality),
+                        remoteId = rid,
+                        title = track.title,
+                        artist = track.artist,
+                        coverUrl = track.coverUrl,
+                    )
+                }
+            }
+            stream != null -> mediaItemWithExtras(
+                mediaId = track.id.toString(),
+                uri = stream,
+                cacheKey = "widget-restore-${track.id}",
+                remoteId = null,
+                title = track.title,
+                artist = track.artist,
+                coverUrl = track.coverUrl,
+            )
+            else -> return false
+        }
+
+        player.setMediaItem(item)
+        player.prepare()
+        player.play()
+        return true
     }
 
     private fun buildUiTrackFromExoPlayer(app: KwhaleApp, player: ExoPlayer?): Track? {
@@ -213,7 +374,7 @@ class PlaybackService : MediaSessionService() {
         return fallbackTrackFromMediaItem(item, player.duration, serverLiked)
     }
 
-    private fun publishFromExoPlayer() {
+    private fun publishFromExoPlayer(immediate: Boolean = false) {
         val p = exoPlayer ?: return
         val app = application as KwhaleApp
         val track = buildUiTrackFromExoPlayer(app, p)
@@ -223,11 +384,16 @@ class PlaybackService : MediaSessionService() {
         } else {
             app.widgetSnapshot.setPlaying(false)
         }
-        // Debounce bursts of ExoPlayer events so Glance sees one coherent update per change.
-        widgetPushJob?.cancel()
-        widgetPushJob = serviceScope.launch {
-            delay(100L)
-            runCatching { PlayerWidget.syncAll(applicationContext) }
+        if (immediate) {
+            serviceScope.launch {
+                try {
+                    WidgetStatePublisher.publishNowFromPlayer(applicationContext, p, track?.coverUrl)
+                } catch (t: Throwable) {
+                    Log.e("KWhaleWidget", "Immediate widget publish failed", t)
+                }
+            }
+        } else {
+            WidgetStatePublisher.scheduleFromPlayer(applicationContext, p, track?.coverUrl)
         }
     }
 
@@ -256,6 +422,19 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        val p = exoPlayer
+        if (p != null) {
+            val app = application as KwhaleApp
+            val track = currentUiTrack.value ?: buildUiTrackFromExoPlayer(app, p)
+            if (track != null) {
+                app.widgetSnapshot.save(track, false)
+            }
+            // Keep last track visible as paused; do not wipe widget into a blank screen.
+            val finalSnapshot = WidgetStatePublisher.snapshotFromPlayer(p, track?.coverUrl).let { snap ->
+                if (snap.title.isNotBlank()) snap.copy(isPlaying = false, playerErrorMessage = null) else snap
+            }
+            WidgetStatePublisher.scheduleSnapshot(applicationContext, finalSnapshot, debounceMs = 0L)
+        }
         exoPlayer?.removeListener(exoStateListener)
         serviceScope.cancel()
         prefetcher?.release()
@@ -271,5 +450,8 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val ACTION_TOGGLE_LIKE = "org.dueattendant149.kwhale.action.TOGGLE_LIKE"
+        const val ACTION_WIDGET_PLAY_PAUSE = "org.dueattendant149.kwhale.action.WIDGET_PLAY_PAUSE"
+        const val ACTION_WIDGET_NEXT = "org.dueattendant149.kwhale.action.WIDGET_NEXT"
+        const val ACTION_WIDGET_PREVIOUS = "org.dueattendant149.kwhale.action.WIDGET_PREVIOUS"
     }
 }
