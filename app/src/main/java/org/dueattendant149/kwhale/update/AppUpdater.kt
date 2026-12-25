@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.dueattendant149.kwhale.network.model.AppRelease
+import org.dueattendant149.kwhale.util.suspendRunCatching
 import java.io.File
 
 /**
@@ -53,7 +54,7 @@ class AppUpdater(
         lastCheckAt = now
         scope.launch {
             if (_state.value is State.Available || _state.value is State.Downloading) return@launch
-            val release = runCatching { fetchLatest() }.getOrNull() ?: return@launch
+            val release = suspendRunCatching { fetchLatest() }.getOrNull() ?: return@launch
             if (release.versionCode > currentVersionCode()) {
                 _state.value = State.Available(release)
             }
@@ -64,7 +65,7 @@ class AppUpdater(
     fun checkManual() {
         scope.launch {
             _state.value = State.Checking
-            val release = runCatching { fetchLatest() }.getOrElse {
+            val release = suspendRunCatching { fetchLatest() }.getOrElse {
                 _state.value = State.Failed(it.message ?: "Не удалось проверить обновления")
                 return@launch
             }
@@ -79,7 +80,7 @@ class AppUpdater(
     fun download(release: AppRelease, context: Context) {
         scope.launch {
             _state.value = State.Downloading(0, release.sizeBytes)
-            runCatching {
+            suspendRunCatching {
                 val dir = File(context.cacheDir, "updates").apply { mkdirs() }
                 val target = File(dir, "kwhale-${release.versionName}.apk")
                 withContext(Dispatchers.IO) {
@@ -100,6 +101,24 @@ class AppUpdater(
     }
 
     companion object {
+        /** Returns true when [currentVersion] is strictly older than server-required [minVersion]. */
+        fun isBelowMinClientVersion(currentVersion: String, minVersion: String): Boolean {
+            fun parse(v: String): List<Int> = v
+                .substringBefore('-')
+                .substringBefore('+')
+                .split('.')
+                .map { part -> part.trim().toIntOrNull() ?: 0 }
+            val cur = parse(currentVersion)
+            val min = parse(minVersion)
+            val len = maxOf(cur.size, min.size)
+            for (i in 0 until len) {
+                val a = cur.getOrElse(i) { 0 }
+                val b = min.getOrElse(i) { 0 }
+                if (a != b) return a < b
+            }
+            return false
+        }
+
         /** Hand the APK to the system installer via FileProvider. */
         fun install(activity: Activity, file: File) {
             val uri: Uri = FileProvider.getUriForFile(

@@ -245,10 +245,14 @@ class PlaybackService : MediaSessionService() {
                         player,
                         coverUrlHint = currentUiTrack.value?.coverUrl,
                     )
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
                 } catch (t: Throwable) {
                     Log.e("KWhaleWidget", "Widget publish after command failed", t)
                     try {
                         WidgetStatePublisher.publishError(applicationContext, "Не удалось обновить состояние виджета")
+                    } catch (innerCe: kotlinx.coroutines.CancellationException) {
+                        throw innerCe
                     } catch (inner: Throwable) {
                         Log.w("KWhaleWidget", "Fallback error publish failed", inner)
                     }
@@ -388,6 +392,8 @@ class PlaybackService : MediaSessionService() {
             serviceScope.launch {
                 try {
                     WidgetStatePublisher.publishNowFromPlayer(applicationContext, p, track?.coverUrl)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
                 } catch (t: Throwable) {
                     Log.e("KWhaleWidget", "Immediate widget publish failed", t)
                 }

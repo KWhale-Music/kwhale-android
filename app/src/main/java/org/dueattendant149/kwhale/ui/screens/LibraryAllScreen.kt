@@ -51,6 +51,7 @@ import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.network.model.Album
 import org.dueattendant149.kwhale.network.model.Playlist
 import org.dueattendant149.kwhale.network.model.PlaylistCreate
+import org.dueattendant149.kwhale.util.suspendRunCatching
 import org.dueattendant149.kwhale.ui.components.AlbumCard
 import org.dueattendant149.kwhale.ui.components.EmptyState
 import org.dueattendant149.kwhale.ui.components.ErrorState
@@ -94,7 +95,7 @@ fun LibraryAllScreen(
     LaunchedEffect(kind, reload) {
         loading = true
         error = null
-        runCatching {
+        suspendRunCatching {
             when (kind) {
                 "playlists" -> playlists = app.api.libraryPlaylists(limit = 100).items
                 "albums" -> albums = app.api.libraryAlbums(limit = 100).items
@@ -115,7 +116,7 @@ fun LibraryAllScreen(
         creating = true
         createError = null
         scope.launch {
-            runCatching {
+            suspendRunCatching {
                 app.api.createPlaylist(
                     PlaylistCreate(
                         title = name,

@@ -3,6 +3,12 @@ package org.dueattendant149.kwhale.model
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class ArtistCredit(
+    val id: String,
+    val name: String,
+)
+
+@Serializable
 data class Track(
     val id: Long,
     val title: String,
@@ -10,6 +16,7 @@ data class Track(
     val artists: List<String> = listOf(artist),
     val artistId: Long? = null,
     val artistRemoteId: String? = null,
+    val artistCredits: List<ArtistCredit> = emptyList(),
     val album: String? = null,
     val albumId: Long? = null,
     val albumRemoteId: String? = null,

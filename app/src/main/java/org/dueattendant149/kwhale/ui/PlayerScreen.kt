@@ -153,6 +153,8 @@ fun PlayerScreen(
     val censorshipOverrides by app.reactions.censorshipOverrides.collectAsStateWithLifecycle()
     val censorshipInFlight by app.reactions.censorshipInFlight.collectAsStateWithLifecycle()
     val playbackError by app.player.playbackError.collectAsStateWithLifecycle()
+    val serverConfig by app.serverConfigFlow.collectAsStateWithLifecycle()
+    val lyricsEnabled = serverConfig?.features?.lyrics ?: true
 
     val trackKey = track.remoteId ?: track.id.toString()
     val liked = app.reactions.isLiked(trackKey, track.isLiked, likedOverrides)
@@ -166,6 +168,17 @@ fun PlayerScreen(
     var censorshipDialogOpen by remember(track.remoteId) { mutableStateOf(false) }
 
     var loadingMenu by remember(track.id) { mutableStateOf(false) }
+    var artistPickerOpen by remember(track.id) { mutableStateOf(false) }
+    val clickableArtists = remember(track.artistCredits, track.artistRemoteId, track.artist) {
+        val fromCredits = track.artistCredits.filter { !it.id.startsWith("unknown-") && it.name.isNotBlank() }
+        if (fromCredits.isNotEmpty()) {
+            fromCredits
+        } else {
+            val rid = track.artistRemoteId?.takeIf { it.isNotBlank() && !it.startsWith("unknown-") }
+            if (rid != null) listOf(org.dueattendant149.kwhale.model.ArtistCredit(id = rid, name = track.artist))
+            else emptyList()
+        }
+    }
 
     val likedAnim = remember { Animatable(1f) }
     var prevLikedTrack by remember { mutableStateOf(track.id to liked) }
@@ -344,10 +357,14 @@ fun PlayerScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable(
-                            enabled = !shown.artistRemoteId.isNullOrBlank(),
+                            enabled = clickableArtists.isNotEmpty(),
                             onClickLabel = "Открыть исполнителя",
                         ) {
-                            shown.artistRemoteId?.let(onOpenArtist)
+                            when (clickableArtists.size) {
+                                0 -> Unit
+                                1 -> onOpenArtist(clickableArtists.first().id)
+                                else -> artistPickerOpen = true
+                            }
                         },
                     )
                 }
@@ -590,12 +607,14 @@ fun PlayerScreen(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onLyrics) {
-                Icon(
-                    Icons.Rounded.Lyrics,
-                    contentDescription = "Текст",
-                    tint = content,
-                )
+            if (lyricsEnabled) {
+                IconButton(onClick = onLyrics) {
+                    Icon(
+                        Icons.Rounded.Lyrics,
+                        contentDescription = "Текст",
+                        tint = content,
+                    )
+                }
             }
             IconButton(
                 enabled = !censorshipBusy,
@@ -813,6 +832,35 @@ fun PlayerScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = KwhaleSpacing.md, vertical = KwhaleSpacing.sm),
         )
+
+        if (artistPickerOpen && clickableArtists.size > 1) {
+            AlertDialog(
+                onDismissRequest = { artistPickerOpen = false },
+                title = { Text("Выберите исполнителя") },
+                text = {
+                    Column {
+                        clickableArtists.forEach { credit ->
+                            TextButton(
+                                onClick = {
+                                    artistPickerOpen = false
+                                    onOpenArtist(credit.id)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = credit.name,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { artistPickerOpen = false }) { Text("Закрыть") }
+                },
+            )
+        }
 
         if (censorshipDialogOpen) {
             var reason by remember(track.remoteId) { mutableStateOf("censored") }

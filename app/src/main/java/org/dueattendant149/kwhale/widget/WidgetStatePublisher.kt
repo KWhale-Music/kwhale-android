@@ -322,6 +322,8 @@ object WidgetStatePublisher {
                     )
                     return
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 Log.w(WIDGET_TAG, "ensureInitialized failed for $id", t)
             }
@@ -330,6 +332,8 @@ object WidgetStatePublisher {
         for (id in ids) {
             try {
                 widget.update(appContext, id)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 Log.w(WIDGET_TAG, "Widget update failed during ensureInitialized", t)
             }
@@ -372,6 +376,8 @@ object WidgetStatePublisher {
     private suspend fun widgetIds(context: Context): List<GlanceId> =
         try {
             GlanceAppWidgetManager(context).getGlanceIds(PlayerWidget::class.java)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             Log.e(WIDGET_TAG, "Failed to enumerate Glance widget ids", t)
             emptyList()

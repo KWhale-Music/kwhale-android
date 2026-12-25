@@ -1,5 +1,7 @@
 package org.dueattendant149.kwhale.ui.screens
 
+import org.dueattendant149.kwhale.util.suspendRunCatching
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -68,7 +70,7 @@ fun HistoryScreen(
     LaunchedEffect(reloadKey) {
         loading = true
         error = null
-        runCatching { app.api.history(limit = 50) }
+        suspendRunCatching { app.api.history(limit = 50) }
             .onSuccess { page ->
                 tracks = page.items.map { it.track }
                 nextCursor = page.nextCursor
@@ -156,7 +158,7 @@ fun HistoryScreen(
                                 if (cursor != null && !loadingMore) {
                                     loadingMore = true
                                     scope.launch {
-                                        runCatching { app.api.history(cursor = cursor, limit = 50) }
+                                        suspendRunCatching { app.api.history(cursor = cursor, limit = 50) }
                                             .onSuccess { page ->
                                                 tracks = tracks + page.items.map { it.track }
                                                 nextCursor = page.nextCursor
@@ -188,7 +190,7 @@ fun HistoryScreen(
                     onClick = {
                         clearing = true
                         scope.launch {
-                            runCatching { app.api.clearHistory() }
+                            suspendRunCatching { app.api.clearHistory() }
                                 .onSuccess {
                                     tracks = emptyList()
                                     nextCursor = null

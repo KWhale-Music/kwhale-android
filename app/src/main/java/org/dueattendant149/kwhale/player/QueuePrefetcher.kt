@@ -143,6 +143,8 @@ class QueuePrefetcher(
                 try {
                     Log.i(TAG, "prefetch head start $key (${limit / 1024} KiB)")
                     writer.cache()
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
                 } catch (error: Exception) {
                     if (isActive) Log.w(TAG, "prefetch failed $key: ${error.message}")
                 } finally {

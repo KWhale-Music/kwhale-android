@@ -1,5 +1,7 @@
 package org.dueattendant149.kwhale.ui.sheets
 
+import org.dueattendant149.kwhale.util.suspendRunCatching
+
 import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -95,7 +97,7 @@ fun LyricsSheet(
         loading = true
         error = false
         scope.launch {
-            runCatching { app.api.lyrics(remoteId) }
+            suspendRunCatching { app.api.lyrics(remoteId) }
                 .onSuccess { lyrics ->
                     lines = lyrics.synced.filter { it.text.isNotBlank() }
                     plain = lyrics.plain

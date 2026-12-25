@@ -8,6 +8,9 @@ import coil.disk.DiskCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -34,7 +37,9 @@ import org.dueattendant149.kwhale.network.model.Config
 import org.dueattendant149.kwhale.network.model.ReplacedTrackEntry
 import org.dueattendant149.kwhale.player.Media3Player
 import org.dueattendant149.kwhale.player.PlaybackCache
+import org.dueattendant149.kwhale.util.suspendRunCatching
 import org.dueattendant149.kwhale.widget.PlayerSnapshotStore
+import java.util.Collections
 import java.util.UUID
 
 class KwhaleApp : Application() {
@@ -69,17 +74,22 @@ class KwhaleApp : Application() {
     lateinit var cache: ContentCache
         private set
 
-    @Volatile
-    var serverConfig: Config? = null
-        private set
+    private val _serverConfig = MutableStateFlow<Config?>(null)
+    val serverConfigFlow: StateFlow<Config?> = _serverConfig.asStateFlow()
+
+    val serverConfig: Config?
+        get() = _serverConfig.value
 
     val maxUploadBytes: Long
         get() = serverConfig?.limits?.maxUploadBytes?.takeIf { it > 0L } ?: (100L * 1024 * 1024)
 
+    val eventBatchSize: Int
+        get() = serverConfig?.limits?.eventBatchSize?.takeIf { it in 1..200 } ?: 50
+
     val searchSession: SearchSession = SearchSession()
 
     /** Session-scoped dedup set so Home carousel impressions emit once per app session. */
-    val seenMixImpressions: MutableSet<String> = mutableSetOf()
+    val seenMixImpressions: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
     val updater: AppUpdater by lazy {
         AppUpdater(
@@ -187,9 +197,16 @@ class KwhaleApp : Application() {
     }
 
     fun reconfigureApi(newBaseUrl: String) {
+        if (::events.isInitialized) {
+            events.close()
+        }
+        if (::api.isInitialized) {
+            api.close()
+        }
         settings.apiBaseUrl = newBaseUrl
         library.clear()
         cache.clearAll()
+        seenMixImpressions.clear()
         initApiAndEvents(settings.apiBaseUrl)
     }
 
@@ -209,7 +226,7 @@ class KwhaleApp : Application() {
         )
         syncCacheUserScope()
         appScope.launch {
-            runCatching { api.config() }.onSuccess { cfg -> serverConfig = cfg }
+            suspendRunCatching { api.config() }.onSuccess { cfg -> _serverConfig.value = cfg }
         }
         Coil.setImageLoader(
             ImageLoader.Builder(this)
@@ -253,7 +270,12 @@ class KwhaleApp : Application() {
                 }
                 .build(),
         )
-        events = EventTracker(api, appScope, filesDir)
+        events = EventTracker(
+            api = api,
+            scope = appScope,
+            storageDir = filesDir,
+            batchSizeProvider = { eventBatchSize },
+        )
     }
 
     private fun deviceId(): String {

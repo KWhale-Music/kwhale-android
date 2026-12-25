@@ -1,5 +1,7 @@
 package org.dueattendant149.kwhale.data
 
+import org.dueattendant149.kwhale.util.suspendRunCatching
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -236,7 +238,7 @@ class LibraryRepository(
                 val epochBefore = localMutationEpoch
 
                 if (!force && latest.hasCompleteSync && !latest.tracksStale) {
-                    val revResult = runCatching { api.libraryRevision() }
+                    val revResult = suspendRunCatching { api.libraryRevision() }
                     val rev = revResult.getOrNull()
                     if (rev != null) {
                         return@withLock handleRevisionCheck(api, latest, rev, epochBefore)
@@ -249,7 +251,7 @@ class LibraryRepository(
                     return@withLock fallbackHeadOrFullSync(api, latest, epochBefore)
                 }
 
-                val revBefore = runCatching { api.libraryRevision() }.getOrNull()
+                val revBefore = suspendRunCatching { api.libraryRevision() }.getOrNull()
                 if (revBefore != null) dispatchReplacedTracks(revBefore.replacedTracks)
                 val (playlists, albums) = fetchCollections(api)
                 _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
@@ -300,7 +302,7 @@ class LibraryRepository(
         if (lastReplacedPollMs != 0L && (now - lastReplacedPollMs) < checkCooldownMs) return
         lastReplacedPollMs = now
         scope.launch {
-            val rev = runCatching { apiProvider().libraryRevision() }.getOrNull() ?: return@launch
+            val rev = suspendRunCatching { apiProvider().libraryRevision() }.getOrNull() ?: return@launch
             dispatchReplacedTracks(rev.replacedTracks)
         }
     }

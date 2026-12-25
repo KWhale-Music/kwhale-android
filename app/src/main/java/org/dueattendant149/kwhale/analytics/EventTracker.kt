@@ -11,6 +11,7 @@ import org.dueattendant149.kwhale.model.Track
 import org.dueattendant149.kwhale.network.KwhaleApi
 import org.dueattendant149.kwhale.network.model.Event
 import org.dueattendant149.kwhale.network.model.EventContext
+import org.dueattendant149.kwhale.util.suspendRunCatching
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -27,6 +28,7 @@ class EventTracker(
     private val api: KwhaleApi,
     private val scope: CoroutineScope,
     private val storageDir: File? = null,
+    private val batchSizeProvider: () -> Int = { DEFAULT_SEND_BATCH_SIZE },
 ) {
     private val pending = CopyOnWriteArrayList<Event>()
     private val flushing = AtomicBoolean(false)
@@ -217,6 +219,14 @@ class EventTracker(
         }
     }
 
+    fun close() {
+        flushDebounceJob?.cancel()
+        flushDebounceJob = null
+        diskSaveJob?.cancel()
+        diskSaveJob = null
+        saveToDiskSync()
+    }
+
     fun flushNow() = flush()
 
     fun flush() {
@@ -227,9 +237,10 @@ class EventTracker(
         scope.launch {
             try {
                 while (pending.isNotEmpty() && api.session() != null) {
-                    val batch = pending.toList().take(50)
+                    val batchLimit = batchSizeProvider().coerceIn(1, MAX_SEND_BATCH_SIZE)
+                    val batch = pending.toList().take(batchLimit)
                     if (batch.isEmpty()) break
-                    val ok = runCatching { api.sendEvents(batch) }.isSuccess
+                    val ok = suspendRunCatching { api.sendEvents(batch) }.isSuccess
                     if (!ok) break
                     pending.removeAll(batch.toSet())
                     saveToDiskSync()
@@ -275,6 +286,8 @@ class EventTracker(
 
     private companion object {
         const val MAX_PENDING = 500
+        const val DEFAULT_SEND_BATCH_SIZE = 50
+        const val MAX_SEND_BATCH_SIZE = 200
         const val FLUSH_BATCH_THRESHOLD = 10
         const val FLUSH_DEBOUNCE_MS = 7_000L
         val VALID_SURFACES = setOf(

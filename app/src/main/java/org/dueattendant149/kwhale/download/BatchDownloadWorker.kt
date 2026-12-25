@@ -96,6 +96,8 @@ class BatchDownloadWorker(
                 } else {
                     queue.requeueAfterError(next.remoteId, apiErr.message, MAX_ITEM_ATTEMPTS)
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (err: Exception) {
                 if (!TrackDownloader.isNetworkConnected(applicationContext, app.settings.downloadWifiOnly)) {
                     queue.resetToQueued(next.remoteId)

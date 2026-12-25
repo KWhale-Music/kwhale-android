@@ -104,6 +104,8 @@ fun HomeScreen(
 
     val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
     val playerState by app.player.state.collectAsStateWithLifecycle()
+    val serverConfig by app.serverConfigFlow.collectAsStateWithLifecycle()
+    val aiMixEnabled = serverConfig?.features?.aiMix ?: true
     val currentRemoteId = playerState.current?.remoteId
     val snackbar = LocalSnackbarHost.current
     val focusManager = LocalFocusManager.current
@@ -325,7 +327,7 @@ fun HomeScreen(
             }
 
             // Kept expanded by user decision #2; polished visuals + Go keyboard action.
-            item {
+            if (aiMixEnabled) item {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()

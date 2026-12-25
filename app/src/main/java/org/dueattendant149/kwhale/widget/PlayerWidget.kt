@@ -721,10 +721,14 @@ class PlayerWidgetReceiver : GlanceAppWidgetReceiver() {
                     )
                 }
                 WidgetStatePublisher.ensureInitialized(appContext)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 Log.e(WIDGET_TAG, "Receiver widget sync failed", t)
                 try {
                     WidgetStatePublisher.ensureInitialized(appContext)
+                } catch (innerCe: kotlinx.coroutines.CancellationException) {
+                    throw innerCe
                 } catch (inner: Throwable) {
                     Log.w(WIDGET_TAG, "ensureInitialized fallback failed", inner)
                 }

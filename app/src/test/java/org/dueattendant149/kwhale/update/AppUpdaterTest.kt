@@ -84,4 +84,15 @@ class AppUpdaterTest {
         u.dismiss()
         assertEquals(AppUpdater.State.Idle, u.state.value)
     }
+
+    @Test
+    fun isBelowMinClientVersionComparesSemverCorrectly() {
+        assertTrue(AppUpdater.isBelowMinClientVersion("0.1.30", "0.1.31"))
+        assertTrue(AppUpdater.isBelowMinClientVersion("0.1.9", "0.1.10"))
+        assertTrue(AppUpdater.isBelowMinClientVersion("0.9.9", "1.0.0"))
+        assertTrue(AppUpdater.isBelowMinClientVersion("0.1", "0.1.1"))
+        assertEquals(false, AppUpdater.isBelowMinClientVersion("0.1.31", "0.1.31"))
+        assertEquals(false, AppUpdater.isBelowMinClientVersion("0.2.0", "0.1.99"))
+        assertEquals(false, AppUpdater.isBelowMinClientVersion("0.1.31-beta1", "0.1.31"))
+    }
 }

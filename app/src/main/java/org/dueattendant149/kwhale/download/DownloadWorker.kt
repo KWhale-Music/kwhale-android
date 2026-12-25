@@ -42,6 +42,8 @@ class DownloadWorker(
             Result.success(workDataOf(KEY_PATH to saved.filePath))
         } catch (_: DurationMismatchException) {
             Result.failure()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Exception) {
             if (runAttemptCount < 3) Result.retry() else Result.failure()
         }

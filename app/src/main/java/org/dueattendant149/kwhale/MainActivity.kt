@@ -131,10 +131,13 @@ class MainActivity : ComponentActivity() {
             app.settings.loggedIn = false
             app.library.clear()
             app.cache.clearAll()
+            app.seenMixImpressions.clear()
             app.syncCacheUserScope()
             app.widgetSnapshot.clear()
             try {
                 WidgetStatePublisher.publishEmpty(this@MainActivity)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 android.util.Log.w("KWhaleWidget", "Failed to reset widget on logout", e)
             }

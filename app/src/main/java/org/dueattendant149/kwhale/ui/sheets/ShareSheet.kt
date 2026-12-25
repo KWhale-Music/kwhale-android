@@ -1,5 +1,7 @@
 package org.dueattendant149.kwhale.ui.sheets
 
+import org.dueattendant149.kwhale.util.suspendRunCatching
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -92,7 +94,7 @@ fun ShareSheet(
         }
         loading = true
         error = null
-        runCatching { app.api.createShare(target.kind, target.id) }
+        suspendRunCatching { app.api.createShare(target.kind, target.id) }
             .onSuccess {
                 shareLink = it
                 loading = false

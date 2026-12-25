@@ -30,20 +30,24 @@ class AuthHttpDataSourceFactory(
         return object : HttpDataSource by source {
             override fun open(dataSpec: DataSpec): Long {
                 val host = allowedHost()
-                if (host != null &&
+                val isSignedMedia = dataSpec.uri.getQueryParameter("sig") != null &&
+                    dataSpec.uri.getQueryParameter("exp") != null
+                if (!isSignedMedia && host != null &&
                     !dataSpec.uri.host.equals(host, ignoreCase = true)
                 ) {
                     throw java.io.IOException(
                         "Blocked non-API media host: ${dataSpec.uri.host}",
                     )
                 }
-                refreshIfExpiring?.invoke()
+                if (!isSignedMedia) {
+                    refreshIfExpiring?.invoke()
+                }
                 val oneShotBypass = consumeBypassEdge()
                 val uriBypass = runCatching { shouldBypassEdgeForUri(dataSpec.uri) }.getOrDefault(false)
                 val bypassEdge = oneShotBypass || uriBypass
 
                 fun authorized(spec: DataSpec, forceFreshEdge: Boolean = bypassEdge): DataSpec {
-                    val token = tokenProvider()
+                    val token = if (isSignedMedia) null else tokenProvider()
                     val headers = buildMap {
                         if (!token.isNullOrBlank()) put("Authorization", "Bearer $token")
                         if (forceFreshEdge) put("X-Bypass-Edge", "1")
@@ -51,11 +55,11 @@ class AuthHttpDataSourceFactory(
                     return if (headers.isEmpty()) spec else spec.withAdditionalHeaders(headers)
                 }
 
-                val staleToken = tokenProvider()
+                val staleToken = if (isSignedMedia) null else tokenProvider()
                 return try {
                     source.open(authorized(dataSpec))
                 } catch (e: HttpDataSource.InvalidResponseCodeException) {
-                    if (e.responseCode == 401 && refreshToken != null) {
+                    if (!isSignedMedia && e.responseCode == 401 && refreshToken != null) {
                         refreshToken(staleToken)
                         source.open(authorized(dataSpec))
                     } else if (!bypassEdge && e.responseCode in setOf(416, 500, 502, 503, 504)) {

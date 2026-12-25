@@ -1,9 +1,17 @@
 package org.dueattendant149.kwhale.network
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -13,13 +21,18 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.dueattendant149.kwhale.network.model.AuthResponse
 import org.dueattendant149.kwhale.network.model.Problem
 import org.dueattendant149.kwhale.network.model.RefreshRequest
 import org.dueattendant149.kwhale.network.model.Session
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.random.Random
 
 class ApiClient(
     val config: ApiConfig,
@@ -54,7 +67,13 @@ class ApiClient(
         .build()
 
     private val authenticatedClient: OkHttpClient = plainClient.newBuilder()
-        .addInterceptor(AuthInterceptor(tokenStore) { stale -> refreshSession(stale) })
+        .addInterceptor(
+            AuthInterceptor(
+                tokenStore = tokenStore,
+                refresh = { stale -> refreshSession(stale) },
+                apiHost = config.baseHost,
+            ),
+        )
         .build()
 
     private val uploadClient: OkHttpClient = authenticatedClient.newBuilder()
@@ -76,11 +95,22 @@ class ApiClient(
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
 
+    /** Release connection pool and dispatcher executors when reconfiguring the API client. */
+    fun close() {
+        runCatching { apiDispatcher.cancelAll() }
+        runCatching { imageDispatcher.cancelAll() }
+        runCatching { mediaDispatcher.cancelAll() }
+        runCatching { sharedConnectionPool.evictAll() }
+        runCatching { apiDispatcher.executorService.shutdown() }
+        runCatching { imageDispatcher.executorService.shutdown() }
+        runCatching { mediaDispatcher.executorService.shutdown() }
+    }
+
     suspend fun <T> get(
         path: String,
         serializer: KSerializer<T>,
         query: Map<String, String?> = emptyMap(),
-    ): T = execute(authenticatedClient, buildRequest("GET", path, null, query), serializer)
+    ): T = executeWithRetry(authenticatedClient, buildRequest("GET", path, null, query), serializer)
 
     suspend fun <T> post(
         path: String,
@@ -135,6 +165,7 @@ class ApiClient(
             .header("Accept", "application/json")
             .header("X-Client-Version", config.clientVersion)
             .header("X-Device-Id", config.deviceId)
+            .header("X-Request-Id", UUID.randomUUID().toString())
         headers.forEach { (k, v) -> builder.header(k, v) }
         val request = builder.post(multipart).build()
         return execute(uploadClient, request, serializer)
@@ -150,9 +181,9 @@ class ApiClient(
         onProgress: ((bytesRead: Long, total: Long) -> Unit)? = null,
     ): File = withContext(Dispatchers.IO) {
         val request = buildRequest("GET", path, null, emptyMap())
-        authenticatedClient.newCall(request).execute().use { response ->
+        authenticatedClient.newCall(request).awaitResponse().use { response ->
             if (!response.isSuccessful) {
-                throw problem(response.code, response.body?.string().orEmpty())
+                throw problem(response.code, response.body?.string().orEmpty(), response.header(HEADER_RESPONSE_TIME))
             }
             val body = response.body ?: throw ApiException(502, null, "пустой ответ")
             val total = body.contentLength()
@@ -162,6 +193,7 @@ class ApiClient(
                 body.byteStream().use { input ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val n = input.read(buf)
                         if (n <= 0) break
                         out.write(buf, 0, n)
@@ -205,9 +237,9 @@ class ApiClient(
         headers: Map<String, String> = emptyMap(),
     ): String? = withContext(Dispatchers.IO) {
         val request = buildRequest("GET", path, null, query, headers)
-        authenticatedClient.newCall(request).execute().use { response ->
+        authenticatedClient.newCall(request).awaitResponse().use { response ->
             if (!response.isSuccessful) {
-                throw problem(response.code, response.body?.string().orEmpty())
+                throw problem(response.code, response.body?.string().orEmpty(), response.header(HEADER_RESPONSE_TIME))
             }
             val body = response.body ?: throw IOException("Empty download body")
             val contentType = response.header("Content-Type")
@@ -218,6 +250,7 @@ class ApiClient(
                     val buffer = ByteArray(64 * 1024)
                     var copied = 0L
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
@@ -230,15 +263,62 @@ class ApiClient(
         }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
+    private suspend fun <T> executeWithRetry(
+        client: OkHttpClient,
+        request: Request,
+        serializer: KSerializer<T>,
+    ): T = withContext(Dispatchers.IO) {
+        var attempt = 0
+        var ioRetried = false
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val response = try {
+                client.newCall(request).awaitResponse()
+            } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                if (!ioRetried) {
+                    ioRetried = true
+                    delay(IO_RETRY_DELAY_MS)
+                    continue
+                }
+                throw e
+            }
+            response.use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body ?: throw ApiException(502, null, "пустой ответ", resp.header(HEADER_RESPONSE_TIME))
+                    return@withContext json.decodeFromStream(serializer, body.byteStream())
+                }
+                val retryableStatus = resp.code == 429 || resp.code == 503
+                if (retryableStatus && attempt < MAX_GET_RETRIES) {
+                    val waitMs = parseRetryAfterMs(resp.header("Retry-After"))
+                        ?: ((BASE_RETRY_DELAY_MS shl attempt) + Random.nextLong(0L, RETRY_JITTER_MS))
+                    attempt += 1
+                    resp.close()
+                    delay(waitMs)
+                } else {
+                    val text = resp.body?.string().orEmpty()
+                    throw problem(resp.code, text, resp.header(HEADER_RESPONSE_TIME))
+                }
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        error("Unreachable")
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
     private suspend fun <T> execute(
         client: OkHttpClient,
         request: Request,
         serializer: KSerializer<T>,
     ): T = withContext(Dispatchers.IO) {
-        client.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw problem(response.code, text)
-            json.decodeFromString(serializer, text)
+        client.newCall(request).awaitResponse().use { response ->
+            if (!response.isSuccessful) {
+                val text = response.body?.string().orEmpty()
+                throw problem(response.code, text, response.header(HEADER_RESPONSE_TIME))
+            }
+            val body = response.body ?: throw ApiException(502, null, "пустой ответ", response.header(HEADER_RESPONSE_TIME))
+            json.decodeFromStream(serializer, body.byteStream())
         }
     }
 
@@ -246,13 +326,39 @@ class ApiClient(
         client: OkHttpClient,
         request: Request,
     ): Unit = withContext(Dispatchers.IO) {
-        client.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw problem(response.code, text)
+        client.newCall(request).awaitResponse().use { response ->
+            if (!response.isSuccessful) {
+                val text = response.body?.string().orEmpty()
+                throw problem(response.code, text, response.header(HEADER_RESPONSE_TIME))
+            }
         }
     }
 
-    private fun problem(statusCode: Int, text: String): ApiException {
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resume(response)
+                    } else {
+                        response.close()
+                    }
+                }
+            },
+        )
+    }
+
+    private fun parseRetryAfterMs(header: String?): Long? {
+        val seconds = header?.trim()?.toLongOrNull() ?: return null
+        return (seconds * 1_000L).coerceIn(MIN_RETRY_AFTER_MS, MAX_RETRY_AFTER_MS)
+    }
+
+    private fun problem(statusCode: Int, text: String, responseTime: String? = null): ApiException {
         val problem = runCatching { json.decodeFromString(Problem.serializer(), text) }.getOrNull()
         val message = problem?.detail
             ?: problem?.title
@@ -261,7 +367,7 @@ class ApiClient(
             } else {
                 "HTTP $statusCode"
             }
-        return ApiException(statusCode, problem, message)
+        return ApiException(statusCode, problem, message, responseTime)
     }
 
     private fun buildRequest(
@@ -285,6 +391,7 @@ class ApiClient(
             .header("Accept", "application/json")
             .header("X-Client-Version", config.clientVersion)
             .header("X-Device-Id", config.deviceId)
+            .header("X-Request-Id", UUID.randomUUID().toString())
         headers.forEach { (k, v) -> builder.header(k, v) }
 
         return when (method) {
@@ -354,5 +461,12 @@ class ApiClient(
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        const val HEADER_RESPONSE_TIME = "X-Response-Time"
+        const val MAX_GET_RETRIES = 2
+        const val BASE_RETRY_DELAY_MS = 300L
+        const val RETRY_JITTER_MS = 120L
+        const val IO_RETRY_DELAY_MS = 250L
+        const val MIN_RETRY_AFTER_MS = 250L
+        const val MAX_RETRY_AFTER_MS = 5_000L
     }
 }
