@@ -7,9 +7,11 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import android.util.LruCache
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
@@ -59,10 +61,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.dueattendant149.kwhale.MainActivity
 import org.dueattendant149.kwhale.R
 
 private const val COVER_DECODE_PX = 256
+private const val RECEIVER_SYNC_TIMEOUT_MS = 8_000L
+
+private val widgetArtCache = object : LruCache<String, Bitmap>(2) {}
+
+private val SIZE_COMPACT_ROW = DpSize(180.dp, 56.dp)
+private val SIZE_WIDE_ROW = DpSize(250.dp, 56.dp)
+private val SIZE_STANDARD = DpSize(250.dp, 104.dp)
+private val SIZE_EXPANDED = DpSize(250.dp, 168.dp)
 
 /**
  * Stateless home-screen player widget.
@@ -75,7 +86,9 @@ private const val COVER_DECODE_PX = 256
 class PlayerWidget : GlanceAppWidget(errorUiLayout = R.layout.widget_error) {
 
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
-    override val sizeMode: SizeMode = SizeMode.Exact
+    override val sizeMode: SizeMode = SizeMode.Responsive(
+        setOf(SIZE_COMPACT_ROW, SIZE_WIDE_ROW, SIZE_STANDARD, SIZE_EXPANDED),
+    )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent {
@@ -126,6 +139,7 @@ private fun PlayerWidgetContent(prefs: Preferences) {
         statusRaw = prefs[WidgetPrefs.status],
         errorMsg = prefs[WidgetPrefs.errorMsg].orEmpty(),
         hasQueue = prefs[WidgetPrefs.hasQueue] ?: false,
+        nextTitle = prefs[WidgetPrefs.nextTitle].orEmpty(),
     )
     val size = LocalSize.current
     val layout = widgetLayoutSpec(size.width.value, size.height.value)
@@ -206,25 +220,21 @@ private fun TrackContent(
             TrackTextColumn(
                 title = state.title,
                 artist = state.artist,
+                nextTitle = null,
                 showArtist = layout.showArtist,
                 titleFontSizeSp = layout.titleFontSizeSp,
                 artistFontSizeSp = layout.artistFontSizeSp,
+                titleMaxLines = 1,
                 modifier = GlanceModifier
                     .defaultWeight()
                     .clickable(openPlayerAction),
             )
-            if (layout.showPrevNext) {
-                Spacer(GlanceModifier.width(layout.itemSpacingDp.dp))
-                PreviousButton(layout.transportButtonSizeDp, previousAction)
-                Spacer(GlanceModifier.width(layout.buttonGapDp.dp))
-            } else {
-                Spacer(GlanceModifier.width(8.dp))
-            }
-            PlayPauseButton(layout.playButtonSizeDp, iconRes, iconDescription, toggleAction)
-            if (layout.showPrevNext) {
-                Spacer(GlanceModifier.width(layout.buttonGapDp.dp))
-                NextButton(layout.transportButtonSizeDp, nextAction)
-            }
+            Spacer(GlanceModifier.width(layout.itemSpacingDp.dp))
+            PreviousButton(layout.transportButtonSizeDp, previousAction)
+            Spacer(GlanceModifier.width(layout.buttonGapDp.dp))
+            PlayPauseButton(layout.playButtonSizeDp, state.isPlaying, iconRes, iconDescription, toggleAction)
+            Spacer(GlanceModifier.width(layout.buttonGapDp.dp))
+            NextButton(layout.transportButtonSizeDp, nextAction)
         }
         return
     }
@@ -255,9 +265,11 @@ private fun TrackContent(
             TrackTextColumn(
                 title = state.title,
                 artist = state.artist,
+                nextTitle = if (layout.showNextUp) state.nextTitle else null,
                 showArtist = layout.showArtist,
                 titleFontSizeSp = layout.titleFontSizeSp,
                 artistFontSizeSp = layout.artistFontSizeSp,
+                titleMaxLines = if (layout.tier == WidgetLayoutTier.ROOMY_STACKED) 2 else 1,
                 modifier = GlanceModifier
                     .defaultWeight()
                     .clickable(openPlayerAction),
@@ -271,15 +283,11 @@ private fun TrackContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (layout.showPrevNext) {
-                PreviousButton(layout.transportButtonSizeDp, previousAction)
-                Spacer(GlanceModifier.width(layout.buttonGapDp.dp))
-            }
-            PlayPauseButton(layout.playButtonSizeDp, iconRes, iconDescription, toggleAction)
-            if (layout.showPrevNext) {
-                Spacer(GlanceModifier.width(layout.buttonGapDp.dp))
-                NextButton(layout.transportButtonSizeDp, nextAction)
-            }
+            PreviousButton(layout.transportButtonSizeDp, previousAction)
+            Spacer(GlanceModifier.width(layout.buttonGapDp.dp))
+            PlayPauseButton(layout.playButtonSizeDp, state.isPlaying, iconRes, iconDescription, toggleAction)
+            Spacer(GlanceModifier.width(layout.buttonGapDp.dp))
+            NextButton(layout.transportButtonSizeDp, nextAction)
         }
     }
 }
@@ -288,15 +296,17 @@ private fun TrackContent(
 private fun TrackTextColumn(
     title: String,
     artist: String,
+    nextTitle: String?,
     showArtist: Boolean,
     titleFontSizeSp: Int,
     artistFontSizeSp: Int,
+    titleMaxLines: Int,
     modifier: GlanceModifier = GlanceModifier,
 ) {
     Column(modifier = modifier) {
         Text(
             text = title,
-            maxLines = 1,
+            maxLines = titleMaxLines,
             style = TextStyle(
                 color = GlanceTheme.colors.onSurface,
                 fontSize = titleFontSizeSp.sp,
@@ -314,29 +324,56 @@ private fun TrackTextColumn(
                 ),
             )
         }
+        if (!nextTitle.isNullOrBlank()) {
+            Spacer(GlanceModifier.height(2.dp))
+            Text(
+                text = "Далее: $nextTitle",
+                maxLines = 1,
+                style = TextStyle(
+                    color = GlanceTheme.colors.onSurfaceVariant,
+                    fontSize = 11.sp,
+                ),
+            )
+        }
     }
 }
 
+/**
+ * M3 Expressive play/pause shape morph: rounded square while playing (pause),
+ * circle while paused (play), using pure system Material You colors.
+ */
 @Composable
 private fun PlayPauseButton(
     sizeDp: Int,
+    isPlaying: Boolean,
     iconRes: Int,
     contentDescription: String,
     onClick: Action,
 ) {
-    CircleIconButton(
-        imageProvider = ImageProvider(iconRes),
-        contentDescription = contentDescription,
-        onClick = onClick,
-        modifier = GlanceModifier.size(sizeDp.dp),
-        backgroundColor = GlanceTheme.colors.primary,
-        contentColor = GlanceTheme.colors.onPrimary,
-    )
+    if (isPlaying) {
+        SquareIconButton(
+            imageProvider = ImageProvider(iconRes),
+            contentDescription = contentDescription,
+            onClick = onClick,
+            modifier = GlanceModifier.size(sizeDp.dp),
+            backgroundColor = GlanceTheme.colors.primary,
+            contentColor = GlanceTheme.colors.onPrimary,
+        )
+    } else {
+        CircleIconButton(
+            imageProvider = ImageProvider(iconRes),
+            contentDescription = contentDescription,
+            onClick = onClick,
+            modifier = GlanceModifier.size(sizeDp.dp),
+            backgroundColor = GlanceTheme.colors.primary,
+            contentColor = GlanceTheme.colors.onPrimary,
+        )
+    }
 }
 
 @Composable
 private fun PreviousButton(sizeDp: Int, onClick: Action) {
-    SquareIconButton(
+    CircleIconButton(
         imageProvider = ImageProvider(R.drawable.ic_previous),
         contentDescription = "Предыдущий трек",
         onClick = onClick,
@@ -348,7 +385,7 @@ private fun PreviousButton(sizeDp: Int, onClick: Action) {
 
 @Composable
 private fun NextButton(sizeDp: Int, onClick: Action) {
-    SquareIconButton(
+    CircleIconButton(
         imageProvider = ImageProvider(R.drawable.ic_next),
         contentDescription = "Следующий трек",
         onClick = onClick,
@@ -646,39 +683,51 @@ private fun WidgetPillButton(
 
 private fun decodeWidgetArt(artPath: String?): Bitmap? {
     if (artPath.isNullOrBlank()) return null
+    val cached = synchronized(widgetArtCache) { widgetArtCache.get(artPath) }
+    if (cached != null && !cached.isRecycled) return cached
+
     val file = File(artPath)
     if (!file.isFile || file.length() <= 0L) return null
     return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(artPath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= COVER_DECODE_PX &&
-            bounds.outHeight / (sample * 2) >= COVER_DECODE_PX
-        ) {
-            sample *= 2
-        }
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val decoded = BitmapFactory.decodeFile(artPath, options) ?: return null
-        if (maxOf(decoded.width, decoded.height) > COVER_DECODE_PX) {
-            val ratio = minOf(
-                COVER_DECODE_PX.toFloat() / decoded.width,
-                COVER_DECODE_PX.toFloat() / decoded.height,
-            )
-            val scaled = Bitmap.createScaledBitmap(
-                decoded,
-                (decoded.width * ratio).toInt().coerceAtLeast(1),
-                (decoded.height * ratio).toInt().coerceAtLeast(1),
-                true,
-            )
-            if (scaled !== decoded) decoded.recycle()
-            scaled
+        val result = if (artPath.contains("/widget_art/")) {
+            // WidgetStatePublisher already saves covers resized to 256x256 JPEG.
+            BitmapFactory.decodeFile(artPath)
         } else {
-            decoded
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(artPath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= COVER_DECODE_PX &&
+                bounds.outHeight / (sample * 2) >= COVER_DECODE_PX
+            ) {
+                sample *= 2
+            }
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeFile(artPath, options) ?: return null
+            if (maxOf(decoded.width, decoded.height) > COVER_DECODE_PX) {
+                val ratio = minOf(
+                    COVER_DECODE_PX.toFloat() / decoded.width,
+                    COVER_DECODE_PX.toFloat() / decoded.height,
+                )
+                val scaled = Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * ratio).toInt().coerceAtLeast(1),
+                    (decoded.height * ratio).toInt().coerceAtLeast(1),
+                    true,
+                )
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            } else {
+                decoded
+            }
         }
+        if (result != null) {
+            synchronized(widgetArtCache) { widgetArtCache.put(artPath, result) }
+        }
+        result
     } catch (t: Throwable) {
         Log.w(WIDGET_TAG, "Failed to decode local widget cover at $artPath", t)
         null
@@ -711,16 +760,18 @@ class PlayerWidgetReceiver : GlanceAppWidgetReceiver() {
     private fun syncWithPlayerAsync(context: Context, refreshController: Boolean) {
         val pendingResult = goAsync()
         val appContext = context.applicationContext
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        WidgetStatePublisher.widgetScope.launch {
             try {
-                if (refreshController) {
-                    WidgetStatePublisher.refreshFromMediaController(
-                        appContext,
-                        connectTimeoutMs = 4_000L,
-                        showErrorOnFailure = false,
-                    )
+                withTimeoutOrNull(RECEIVER_SYNC_TIMEOUT_MS) {
+                    if (refreshController) {
+                        WidgetStatePublisher.refreshFromMediaController(
+                            appContext,
+                            connectTimeoutMs = 4_000L,
+                            showErrorOnFailure = false,
+                        )
+                    }
+                    WidgetStatePublisher.ensureInitialized(appContext)
                 }
-                WidgetStatePublisher.ensureInitialized(appContext)
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {

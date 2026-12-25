@@ -1,12 +1,14 @@
 package org.dueattendant149.kwhale.widget
 
 import android.content.Context
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.dueattendant149.kwhale.model.Track
 
 /**
- * Persistent last-track record used only by PlaybackService to restore playback when
- * the service restarts with an empty ExoPlayer queue (widget Play press / resume).
+ * Persistent last-track and compact queue slice used by PlaybackService to restore
+ * playback when the service restarts with an empty ExoPlayer queue (widget Play/Next/Prev).
  *
  * The Glance widget UI itself never reads this store: `provideContent` reads only
  * Glance `Preferences` written by `WidgetStatePublisher`.
@@ -19,6 +21,12 @@ data class PlayerSnapshot(
     val coverUrl: String?,
     val isPlaying: Boolean,
     val updatedAt: Long,
+)
+
+@Serializable
+data class SavedQueueSlice(
+    val tracks: List<Track>,
+    val currentIndex: Int,
 )
 
 class PlayerSnapshotStore(context: Context) {
@@ -47,6 +55,18 @@ class PlayerSnapshotStore(context: Context) {
         return runCatching { json.decodeFromString(Track.serializer(), raw) }.getOrNull()
     }
 
+    fun loadQueueSlice(): SavedQueueSlice? {
+        val raw = prefs.getString(KEY_QUEUE_JSON, null)
+        if (!raw.isNullOrBlank()) {
+            val tracks = runCatching { json.decodeFromString(ListSerializer(Track.serializer()), raw) }.getOrNull()
+            if (!tracks.isNullOrEmpty()) {
+                val idx = prefs.getInt(KEY_QUEUE_INDEX, 0).coerceIn(0, tracks.lastIndex)
+                return SavedQueueSlice(tracks = tracks, currentIndex = idx)
+            }
+        }
+        return loadLastTrack()?.let { SavedQueueSlice(tracks = listOf(it), currentIndex = 0) }
+    }
+
     fun save(track: Track, isPlaying: Boolean) {
         val encoded = runCatching { json.encodeToString(Track.serializer(), track) }.getOrNull()
         prefs.edit()
@@ -56,6 +76,32 @@ class PlayerSnapshotStore(context: Context) {
             .putString(KEY_ARTIST, track.artist)
             .putString(KEY_COVER, track.coverUrl)
             .putString(KEY_TRACK_JSON, encoded)
+            .putBoolean(KEY_PLAYING, isPlaying)
+            .putLong(KEY_UPDATED, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun saveQueue(tracks: List<Track>, currentIndex: Int, isPlaying: Boolean) {
+        if (tracks.isEmpty()) return
+        val safeIdx = currentIndex.coerceIn(0, tracks.lastIndex)
+        val half = MAX_SAVED_QUEUE / 2
+        val start = (safeIdx - half).coerceAtLeast(0)
+        val end = (start + MAX_SAVED_QUEUE).coerceAtMost(tracks.size)
+        val adjustedStart = (end - MAX_SAVED_QUEUE).coerceAtLeast(0)
+        val slice = tracks.subList(adjustedStart, end)
+        val sliceIndex = (safeIdx - adjustedStart).coerceIn(0, slice.lastIndex)
+        val current = slice[sliceIndex]
+        val encodedTrack = runCatching { json.encodeToString(Track.serializer(), current) }.getOrNull()
+        val encodedQueue = runCatching { json.encodeToString(ListSerializer(Track.serializer()), slice) }.getOrNull()
+        prefs.edit()
+            .putLong(KEY_TRACK_ID, current.id)
+            .putString(KEY_REMOTE_ID, current.remoteId)
+            .putString(KEY_TITLE, current.title)
+            .putString(KEY_ARTIST, current.artist)
+            .putString(KEY_COVER, current.coverUrl)
+            .putString(KEY_TRACK_JSON, encodedTrack)
+            .putString(KEY_QUEUE_JSON, encodedQueue)
+            .putInt(KEY_QUEUE_INDEX, sliceIndex)
             .putBoolean(KEY_PLAYING, isPlaying)
             .putLong(KEY_UPDATED, System.currentTimeMillis())
             .apply()
@@ -78,7 +124,10 @@ class PlayerSnapshotStore(context: Context) {
         const val KEY_ARTIST = "artist"
         const val KEY_COVER = "cover_url"
         const val KEY_TRACK_JSON = "track_json"
+        const val KEY_QUEUE_JSON = "queue_json"
+        const val KEY_QUEUE_INDEX = "queue_index"
         const val KEY_PLAYING = "is_playing"
         const val KEY_UPDATED = "updated_at"
+        const val MAX_SAVED_QUEUE = 20
     }
 }

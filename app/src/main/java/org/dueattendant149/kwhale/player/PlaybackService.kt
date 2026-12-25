@@ -59,7 +59,17 @@ class PlaybackService : MediaSessionService() {
 
     private val exoStateListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            publishFromExoPlayer()
+            if (events.containsAny(
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_IS_PLAYING_CHANGED,
+                    Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    Player.EVENT_MEDIA_METADATA_CHANGED,
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_PLAYER_ERROR,
+                )
+            ) {
+                publishFromExoPlayer()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -284,7 +294,11 @@ class PlaybackService : MediaSessionService() {
             }
             ACTION_WIDGET_NEXT -> {
                 if (player.mediaItemCount == 0) {
-                    SessionResult(SessionError.ERROR_INVALID_STATE)
+                    if (!restoreLastTrackIntoPlayer(app, player, startOffset = 1)) {
+                        SessionResult(SessionError.ERROR_INVALID_STATE)
+                    } else {
+                        SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
                 } else {
                     if (player.hasNextMediaItem()) {
                         player.seekToNextMediaItem()
@@ -296,7 +310,11 @@ class PlaybackService : MediaSessionService() {
             }
             ACTION_WIDGET_PREVIOUS -> {
                 if (player.mediaItemCount == 0) {
-                    SessionResult(SessionError.ERROR_INVALID_STATE)
+                    if (!restoreLastTrackIntoPlayer(app, player, startOffset = -1)) {
+                        SessionResult(SessionError.ERROR_INVALID_STATE)
+                    } else {
+                        SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
                 } else {
                     if (app.settings.previousRestartsTrack && player.currentPosition > 3_000L) {
                         player.seekTo(0L)
@@ -312,14 +330,10 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun restoreLastTrackIntoPlayer(app: KwhaleApp, player: ExoPlayer): Boolean {
-        val track = app.widgetSnapshot.loadLastTrack() ?: return false
+    private fun buildMediaItemForRestore(app: KwhaleApp, track: Track, quality: String): MediaItem? {
         val rid = track.remoteId?.takeIf { it.isNotBlank() }
         val stream = track.streamUrl?.takeIf { it.isNotBlank() }
-        val quality = app.settings.streamQuality.lowercase().let {
-            if (it in setOf("high", "normal", "low")) it else "high"
-        }
-        val item: MediaItem = when {
+        return when {
             rid != null -> {
                 val local = app.downloads.get(rid)?.takeIf { d ->
                     !app.replacedTracks.isLocalRefreshPending(rid) && d.file().exists()
@@ -355,10 +369,26 @@ class PlaybackService : MediaSessionService() {
                 artist = track.artist,
                 coverUrl = track.coverUrl,
             )
-            else -> return false
+            else -> null
+        }
+    }
+
+    private fun restoreLastTrackIntoPlayer(app: KwhaleApp, player: ExoPlayer, startOffset: Int = 0): Boolean {
+        val slice = app.widgetSnapshot.loadQueueSlice() ?: return false
+        val quality = app.settings.streamQuality.lowercase().let {
+            if (it in setOf("high", "normal", "low")) it else "high"
+        }
+        val items = slice.tracks.mapNotNull { buildMediaItemForRestore(app, it, quality) }
+        if (items.isEmpty()) return false
+        val targetIndex = (slice.currentIndex + startOffset).let { idx ->
+            when {
+                idx < 0 -> 0
+                idx > items.lastIndex -> 0
+                else -> idx
+            }
         }
 
-        player.setMediaItem(item)
+        player.setMediaItems(items, targetIndex, 0L)
         player.prepare()
         player.play()
         return true
@@ -384,7 +414,27 @@ class PlaybackService : MediaSessionService() {
         val track = buildUiTrackFromExoPlayer(app, p)
         currentUiTrack.value = track
         if (track != null) {
-            app.widgetSnapshot.save(track, p.isPlaying)
+            val count = p.mediaItemCount
+            val curIdx = p.currentMediaItemIndex
+            if (count > 0 && curIdx in 0 until count) {
+                val snapshotTracks = ArrayList<Track>(minOf(count, 20))
+                val half = 10
+                val start = (curIdx - half).coerceAtLeast(0)
+                val end = (start + 20).coerceAtMost(count)
+                val adjustedStart = (end - 20).coerceAtLeast(0)
+                for (i in adjustedStart until end) {
+                    val item = p.getMediaItemAt(i)
+                    val ui = if (i == curIdx) track else fallbackTrackFromMediaItem(item, 0L, false)
+                    if (ui != null) snapshotTracks.add(ui)
+                }
+                if (snapshotTracks.isNotEmpty()) {
+                    app.widgetSnapshot.saveQueue(snapshotTracks, (curIdx - adjustedStart).coerceIn(0, snapshotTracks.lastIndex), p.isPlaying)
+                } else {
+                    app.widgetSnapshot.save(track, p.isPlaying)
+                }
+            } else {
+                app.widgetSnapshot.save(track, p.isPlaying)
+            }
         } else {
             app.widgetSnapshot.setPlaying(false)
         }

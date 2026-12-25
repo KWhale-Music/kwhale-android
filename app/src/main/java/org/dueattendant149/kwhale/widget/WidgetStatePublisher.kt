@@ -45,6 +45,7 @@ import org.dueattendant149.kwhale.player.PlaybackService
 internal object WidgetPrefs {
     val title = stringPreferencesKey("title")
     val artist = stringPreferencesKey("artist")
+    val nextTitle = stringPreferencesKey("next_title")
     val isPlaying = booleanPreferencesKey("is_playing")
     val artPath = stringPreferencesKey("art_path")
     val artSource = stringPreferencesKey("art_source")
@@ -62,6 +63,7 @@ data class WidgetSnapshotData(
     val hasQueue: Boolean,
     val coverUrl: String?,
     val playerErrorMessage: String?,
+    val nextTitle: String = "",
 )
 
 internal const val WIDGET_TAG = "KWhaleWidget"
@@ -120,7 +122,8 @@ internal suspend fun releaseControllerFuture(future: ListenableFuture<MediaContr
  */
 object WidgetStatePublisher {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope get() = widgetScope
     private val pushMutex = Mutex()
 
     @Volatile
@@ -135,6 +138,11 @@ object WidgetStatePublisher {
         val title = md?.title?.toString().orEmpty()
         val artist = md?.artist?.toString().orEmpty()
         val cover = coverUrlHint?.takeIf { it.isNotBlank() } ?: md?.artworkUri?.toString()
+        val nextTitle = if (player.hasNextMediaItem() && player.nextMediaItemIndex in 0 until player.mediaItemCount) {
+            player.getMediaItemAt(player.nextMediaItemIndex).mediaMetadata.title?.toString().orEmpty()
+        } else {
+            ""
+        }
         return WidgetSnapshotData(
             title = title,
             artist = artist,
@@ -142,6 +150,7 @@ object WidgetStatePublisher {
             hasQueue = player.mediaItemCount > 0 || item != null,
             coverUrl = cover,
             playerErrorMessage = player.playerError?.let(::readablePlayerError),
+            nextTitle = nextTitle,
         )
     }
 
@@ -187,20 +196,56 @@ object WidgetStatePublisher {
             else -> WidgetStatus.PAUSED
         }
         val isTrackVisible = status != WidgetStatus.EMPTY
+        val nextTitleValue = if (isTrackVisible) snap.nextTitle else ""
+        val titleValue = if (isTrackVisible) snap.title else ""
+        val artistValue = if (isTrackVisible) snap.artist else ""
+        val isPlayingValue = if (isTrackVisible) snap.isPlaying else false
+        val artPathValue = if (isTrackVisible) cachedPath else ""
+        val artSourceValue = if (isTrackVisible) snap.coverUrl.orEmpty() else ""
+        val errorMsgValue = snap.playerErrorMessage.orEmpty()
         val now = System.currentTimeMillis()
 
         pushMutex.withLock {
-            updateAllPreferences(appContext) { prefs ->
-                prefs.toMutablePreferences().apply {
-                    this[WidgetPrefs.title] = if (isTrackVisible) snap.title else ""
-                    this[WidgetPrefs.artist] = if (isTrackVisible) snap.artist else ""
-                    this[WidgetPrefs.isPlaying] = if (isTrackVisible) snap.isPlaying else false
-                    this[WidgetPrefs.artPath] = if (isTrackVisible) cachedPath else ""
-                    this[WidgetPrefs.artSource] = if (isTrackVisible) snap.coverUrl.orEmpty() else ""
-                    this[WidgetPrefs.status] = status.wireValue
-                    this[WidgetPrefs.errorMsg] = snap.playerErrorMessage.orEmpty()
-                    this[WidgetPrefs.hasQueue] = snap.hasQueue
-                    this[WidgetPrefs.updatedAtMs] = now
+            val ids = widgetIds(appContext)
+            if (ids.isEmpty()) return@withLock
+            val widget = PlayerWidget()
+            for (id in ids) {
+                try {
+                    var changed = false
+                    updateAppWidgetState(appContext, PreferencesGlanceStateDefinition, id) { prefs ->
+                        val unchanged =
+                            prefs[WidgetPrefs.title] == titleValue &&
+                                prefs[WidgetPrefs.artist] == artistValue &&
+                                prefs[WidgetPrefs.nextTitle] == nextTitleValue &&
+                                prefs[WidgetPrefs.isPlaying] == isPlayingValue &&
+                                prefs[WidgetPrefs.artPath] == artPathValue &&
+                                prefs[WidgetPrefs.artSource] == artSourceValue &&
+                                prefs[WidgetPrefs.status] == status.wireValue &&
+                                prefs[WidgetPrefs.errorMsg] == errorMsgValue &&
+                                prefs[WidgetPrefs.hasQueue] == snap.hasQueue
+                        if (unchanged) {
+                            prefs
+                        } else {
+                            changed = true
+                            prefs.toMutablePreferences().apply {
+                                this[WidgetPrefs.title] = titleValue
+                                this[WidgetPrefs.artist] = artistValue
+                                this[WidgetPrefs.nextTitle] = nextTitleValue
+                                this[WidgetPrefs.isPlaying] = isPlayingValue
+                                this[WidgetPrefs.artPath] = artPathValue
+                                this[WidgetPrefs.artSource] = artSourceValue
+                                this[WidgetPrefs.status] = status.wireValue
+                                this[WidgetPrefs.errorMsg] = errorMsgValue
+                                this[WidgetPrefs.hasQueue] = snap.hasQueue
+                                this[WidgetPrefs.updatedAtMs] = now
+                            }
+                        }
+                    }
+                    if (changed) widget.update(appContext, id)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.e(WIDGET_TAG, "Failed to write widget Preferences for $id", t)
                 }
             }
         }
@@ -236,6 +281,7 @@ object WidgetStatePublisher {
                 androidx.datastore.preferences.core.mutablePreferencesOf(
                     WidgetPrefs.title to "",
                     WidgetPrefs.artist to "",
+                    WidgetPrefs.nextTitle to "",
                     WidgetPrefs.isPlaying to false,
                     WidgetPrefs.artPath to "",
                     WidgetPrefs.artSource to "",
@@ -253,6 +299,11 @@ object WidgetStatePublisher {
         val snap = withContext(Dispatchers.Main.immediate) {
             val item = controller.currentMediaItem
             val md = item?.mediaMetadata
+            val nextTitle = if (controller.hasNextMediaItem() && controller.nextMediaItemIndex in 0 until controller.mediaItemCount) {
+                controller.getMediaItemAt(controller.nextMediaItemIndex).mediaMetadata.title?.toString().orEmpty()
+            } else {
+                ""
+            }
             WidgetSnapshotData(
                 title = md?.title?.toString().orEmpty(),
                 artist = md?.artist?.toString().orEmpty(),
@@ -260,6 +311,7 @@ object WidgetStatePublisher {
                 hasQueue = controller.mediaItemCount > 0 || item != null,
                 coverUrl = md?.artworkUri?.toString(),
                 playerErrorMessage = controller.playerError?.let(::readablePlayerError),
+                nextTitle = nextTitle,
             )
         }
         writeSnapshot(context.applicationContext, snap)

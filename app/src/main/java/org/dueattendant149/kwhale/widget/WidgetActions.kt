@@ -67,8 +67,7 @@ internal object WidgetCommandRunner {
                 }
                 result.resultCode == SessionResult.RESULT_SUCCESS ||
                     result.resultCode == SessionResult.RESULT_INFO_SKIPPED -> {
-                    // PlaybackService already pushed the new ExoPlayer state; refresh this widget too.
-                    PlayerWidget().update(appContext, glanceId)
+                    // PlaybackService already pushed the new ExoPlayer state and updated widgets.
                     return true
                 }
                 result.resultCode == SessionResult.RESULT_ERROR_INVALID_STATE -> {
