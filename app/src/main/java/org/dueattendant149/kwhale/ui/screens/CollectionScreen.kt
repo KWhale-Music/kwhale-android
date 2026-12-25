@@ -654,7 +654,7 @@ fun CollectionScreen(
                         bottom = 28.dp + miniPlayerBottom,
                     ),
                 ) {
-                    item {
+                    item(contentType = "block") {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -696,7 +696,7 @@ fun CollectionScreen(
                         }
                     }
                     if (kind == "artist" && syncStatus?.status == "running") {
-                        item {
+                        item(contentType = "text") {
                             Text(
                                 text = "Обновляем дискографию…",
                                 style = MaterialTheme.typography.bodySmall,
@@ -706,8 +706,8 @@ fun CollectionScreen(
                         }
                     }
                     latestRelease?.let { release ->
-                        item { SectionHeader("Последний релиз") }
-                        item {
+                        item(contentType = "header") { SectionHeader("Последний релиз") }
+                        item(contentType = "card") {
                             LatestReleaseCard(
                                 album = release,
                                 app = app,
@@ -715,7 +715,7 @@ fun CollectionScreen(
                             )
                         }
                     }
-                    item {
+                    item(contentType = "block") {
                         val saved = if (kind == "playlist") isFollowed else isFavorite
                         Row(
                             modifier = Modifier
@@ -757,7 +757,7 @@ fun CollectionScreen(
                         }
                     }
                     if (kind != "artist" && tracks.isNotEmpty() && (offlineDownloadedCount > 0 || offlineActiveCount > 0)) {
-                        item {
+                        item(contentType = "block") {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -783,7 +783,7 @@ fun CollectionScreen(
                             }
                         }
                     }
-                    item {
+                    item(contentType = "block") {
                         val collectionSurface = when (kind) {
                             "album" -> "album"
                             "artist" -> "artist"
@@ -833,7 +833,7 @@ fun CollectionScreen(
                             }
                         }
                     }
-                    item {
+                    item(contentType = "header") {
                         SectionHeader(
                             title = if (kind == "artist") "Популярные треки" else "Треки",
                             action = if (kind == "artist") "Все" else null,
@@ -888,7 +888,7 @@ fun CollectionScreen(
                         val previewLimit = gridCols * 3
 
                         if (fullAlbums.isNotEmpty() || singlesAndEps.isEmpty()) {
-                            item {
+                            item(contentType = "header") {
                                 SectionHeader(
                                     title = "Альбомы",
                                     action = if (kind == "artist") "Все" else null,
@@ -930,7 +930,7 @@ fun CollectionScreen(
                             }
                         }
                         if (singlesAndEps.isNotEmpty()) {
-                            item {
+                            item(contentType = "header") {
                                 SectionHeader(
                                     title = "Синглы и EP",
                                     action = if (kind == "artist") "Все" else null,
@@ -1212,7 +1212,7 @@ private fun PlaylistEditTrackRow(
         CoverArt(
             imageUrl = track.imageUrl(api, size = "sm"),
             modifier = Modifier.size(44.dp),
-            shape = RoundedCornerShape(8.dp),
+            shape = MaterialTheme.shapes.small,
             seed = track.title,
         )
         Spacer(Modifier.width(12.dp))
@@ -1379,7 +1379,7 @@ private fun AddTracksSheet(
                                     CoverArt(
                                         imageUrl = track.imageUrl(app.api, size = "sm"),
                                         modifier = Modifier.size(44.dp),
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = MaterialTheme.shapes.small,
                                         seed = track.title,
                                     )
                                 },
@@ -1446,7 +1446,7 @@ private fun LatestReleaseCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -1455,7 +1455,7 @@ private fun LatestReleaseCard(
             CoverArt(
                 imageUrl = album.imageUrl(app.api),
                 modifier = Modifier.size(72.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 iconSize = 24,
                 seed = album.title,
             )

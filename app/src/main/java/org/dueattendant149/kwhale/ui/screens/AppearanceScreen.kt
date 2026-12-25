@@ -115,7 +115,7 @@ fun AppearanceScreen(
                 bottom = KwhaleSpacing.xxl + LocalMiniPlayerBottomPadding.current,
             ),
         ) {
-            item {
+            item(contentType = "text") {
                 Text(
                     text = "Режим",
                     style = MaterialTheme.typography.titleMedium,
@@ -123,7 +123,7 @@ fun AppearanceScreen(
                     modifier = Modifier.padding(top = KwhaleSpacing.xs, bottom = KwhaleSpacing.xs),
                 )
             }
-            item {
+            item(contentType = "block") {
                 FlowRow(
                     modifier = Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(KwhaleSpacing.xs),
@@ -142,7 +142,7 @@ fun AppearanceScreen(
                 }
             }
 
-            item {
+            item(contentType = "block") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -176,7 +176,7 @@ fun AppearanceScreen(
             }
 
             // ── live preview ─────────────────────────────────────────────────
-            item {
+            item(contentType = "text") {
                 Text(
                     text = "Предпросмотр",
                     style = MaterialTheme.typography.titleMedium,
@@ -184,7 +184,7 @@ fun AppearanceScreen(
                     modifier = Modifier.padding(top = KwhaleSpacing.lg, bottom = KwhaleSpacing.xs),
                 )
             }
-            item {
+            item(contentType = "block") {
                 AppearancePreview(
                     mode = selectedMode,
                     accent = KwhaleAccents.byId(selectedAccent),
@@ -193,7 +193,7 @@ fun AppearanceScreen(
             }
 
             if (dynamicColor) {
-                item {
+                item(contentType = "text") {
                     Text(
                         text = "Включён динамический цвет — выбор акцента отключит его автоматически",
                         style = MaterialTheme.typography.bodySmall,
@@ -205,7 +205,7 @@ fun AppearanceScreen(
 
             // ── accents, grouped ─────────────────────────────────────────────
             AccentFamilies.forEach { family ->
-                item {
+                item(contentType = "text") {
                     Text(
                         text = family.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -213,7 +213,7 @@ fun AppearanceScreen(
                         modifier = Modifier.padding(top = KwhaleSpacing.lg, bottom = KwhaleSpacing.xs),
                     )
                 }
-                item {
+                item(contentType = "carousel") {
                     LazyRow(
                         modifier = Modifier
                             .selectableGroup()

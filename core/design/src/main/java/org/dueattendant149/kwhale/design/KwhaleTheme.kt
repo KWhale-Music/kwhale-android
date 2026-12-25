@@ -4,7 +4,9 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -52,6 +54,7 @@ private val VkSansDisplay = FontFamily(
     Font(R.font.vk_sans_display_bold, FontWeight.Bold),
 )
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 val KwhaleTypography = Typography(
     displayLarge = TextStyle(fontFamily = VkSansDisplay, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp),
     displayMedium = TextStyle(fontFamily = VkSansDisplay, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp),
@@ -68,14 +71,33 @@ val KwhaleTypography = Typography(
     labelLarge = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 18.sp),
     labelMedium = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
     labelSmall = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp),
+    displayLargeEmphasized = TextStyle(fontFamily = VkSansDisplay, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 42.sp),
+    displayMediumEmphasized = TextStyle(fontFamily = VkSansDisplay, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 38.sp),
+    displaySmallEmphasized = TextStyle(fontFamily = VkSansDisplay, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 34.sp),
+    headlineLargeEmphasized = TextStyle(fontFamily = VkSansDisplay, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp),
+    headlineMediumEmphasized = TextStyle(fontFamily = VkSansDisplay, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 32.sp),
+    headlineSmallEmphasized = TextStyle(fontFamily = VkSansDisplay, fontWeight = FontWeight.Bold, fontSize = 23.sp, lineHeight = 29.sp),
+    titleLargeEmphasized = TextStyle(fontFamily = VkSansDisplay, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 27.sp),
+    titleMediumEmphasized = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 22.sp),
+    titleSmallEmphasized = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
+    bodyLargeEmphasized = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 22.sp),
+    bodyMediumEmphasized = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmallEmphasized = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp),
+    labelLargeEmphasized = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp),
+    labelMediumEmphasized = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 16.sp),
+    labelSmallEmphasized = TextStyle(fontFamily = VkSansText, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, lineHeight = 14.sp),
 )
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 val KwhaleShapes = Shapes(
     extraSmall = RoundedCornerShape(4.dp),
     small = RoundedCornerShape(8.dp),
     medium = RoundedCornerShape(12.dp),
     large = RoundedCornerShape(16.dp),
+    largeIncreased = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(28.dp),
+    extraLargeIncreased = RoundedCornerShape(32.dp),
+    extraExtraLarge = RoundedCornerShape(48.dp),
 )
 
 private fun contrastRatio(foreground: Color, background: Color): Float {
@@ -226,6 +248,7 @@ internal fun lightScheme(accent: Color): ColorScheme {
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KwhaleTheme(
     mode: ThemeMode,
@@ -264,8 +287,9 @@ fun KwhaleTheme(
         }
     }
 
-    MaterialTheme(
+    MaterialExpressiveTheme(
         colorScheme = scheme,
+        motionScheme = MotionScheme.expressive(),
         typography = KwhaleTypography,
         shapes = KwhaleShapes,
         content = content,

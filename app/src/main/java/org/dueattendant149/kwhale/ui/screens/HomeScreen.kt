@@ -283,7 +283,7 @@ fun HomeScreen(
                 bottom = 28.dp + miniPlayerBottom,
             ),
         ) {
-            item {
+            item(contentType = "block") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -312,7 +312,7 @@ fun HomeScreen(
                     }
                 }
             }
-            item {
+            item(contentType = "text") {
                 Text(
                     text = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
                         in 5..11 -> "Доброе утро"
@@ -399,8 +399,8 @@ fun HomeScreen(
             }
 
             if (heroMixes.isNotEmpty()) {
-                item { SectionHeader("Миксы для тебя") }
-                item {
+                item(contentType = "header") { SectionHeader("Миксы для тебя") }
+                item(contentType = "carousel") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(heroMixes, key = { it.id }) { mix ->
                             val isLoading = loadingMixId == mix.id
@@ -448,8 +448,8 @@ fun HomeScreen(
             }
 
             if (moodMixes.isNotEmpty()) {
-                item { SectionHeader("Настроение") }
-                item {
+                item(contentType = "header") { SectionHeader("Настроение") }
+                item(contentType = "carousel") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(moodMixes, key = { it.id }) { mix ->
                             val isLoading = loadingMixId == mix.id
@@ -460,7 +460,7 @@ fun HomeScreen(
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                 ),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = MaterialTheme.shapes.large,
                             ) {
                                 Column(Modifier.padding(14.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -492,7 +492,7 @@ fun HomeScreen(
             }
 
             if (moreMixes.isNotEmpty()) {
-                item {
+                item(contentType = "carousel") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(moreMixes, key = { it.id }) { mix ->
                             FilterChip(
@@ -526,8 +526,8 @@ fun HomeScreen(
             sections.filterNot { it.id in homeDuplicates }.forEach { section ->
                 when (section.id) {
                     "recent" -> {
-                        item { SectionHeader("Недавно играли", action = "Все", onAction = { onSeeAll("recent") }) }
-                        item {
+                        item(contentType = "header") { SectionHeader("Недавно играли", action = "Все", onAction = { onSeeAll("recent") }) }
+                        item(contentType = "block") {
                             TrackCarousel(
                                 section = section,
                                 app = app,
@@ -542,7 +542,7 @@ fun HomeScreen(
                     else -> {
                         when (section.kind) {
                             "banner" -> {
-                                item {
+                                item(contentType = "card") {
                                     section.items.firstOrNull()?.banner?.let { banner ->
                                         BannerCard(
                                             banner = banner,
@@ -554,7 +554,7 @@ fun HomeScreen(
                                 }
                             }
                             "shelf" -> {
-                                item {
+                                item(contentType = "header") {
                                     SectionHeader(section.title ?: "Треки")
                                     TrackCarousel(
                                         section = section,
@@ -568,7 +568,7 @@ fun HomeScreen(
                                 }
                             }
                             "list" -> {
-                                item { SectionHeader(section.title ?: "Треки") }
+                                item(contentType = "header") { SectionHeader(section.title ?: "Треки") }
                                 TrackItems(
                                     section = section,
                                     app = app,

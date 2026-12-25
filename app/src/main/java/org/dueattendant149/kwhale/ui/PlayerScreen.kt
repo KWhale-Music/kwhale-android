@@ -429,7 +429,7 @@ fun PlayerScreen(
         playbackError?.let { errMsg ->
             Spacer(Modifier.height(KwhaleSpacing.xs))
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -576,7 +576,7 @@ fun PlayerScreen(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(if (state.shuffle) accent.copy(alpha = 0.16f) else Color.Transparent)
                     .semantics(mergeDescendants = true) {
                         role = Role.Button

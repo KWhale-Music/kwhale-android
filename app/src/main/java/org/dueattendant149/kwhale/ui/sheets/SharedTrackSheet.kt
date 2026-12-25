@@ -115,7 +115,7 @@ fun SharedTrackSheet(
             CoverArt(
                 imageUrl = track.imageUrl(app.api),
                 modifier = Modifier.size(72.dp),
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
                 iconSize = 28,
             )
             Spacer(Modifier.width(16.dp))

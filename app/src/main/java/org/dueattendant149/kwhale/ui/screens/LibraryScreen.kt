@@ -265,7 +265,7 @@ fun LibraryScreen(
                 bottom = 28.dp + miniPlayerBottom,
             ),
         ) {
-            item {
+            item(contentType = "block") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -338,7 +338,7 @@ fun LibraryScreen(
                 }
             }
 
-            item {
+            item(contentType = "block") {
                 AnimatedVisibility(visible = searchExpanded) {
                     OutlinedTextField(
                         value = trackQuery,
@@ -357,13 +357,13 @@ fun LibraryScreen(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                     )
                 }
             }
 
             if (uploadingTrack) {
-                item {
+                item(contentType = "block") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -381,7 +381,7 @@ fun LibraryScreen(
             }
 
             if (filteredCollections.isNotEmpty()) {
-                item {
+                item(contentType = "header") {
                     SectionHeader(
                         title = "Коллекции",
                         action = if (trackQuery.isBlank()) "Все" else null,
@@ -393,7 +393,7 @@ fun LibraryScreen(
                         topPadding = 4.dp,
                     )
                 }
-                item {
+                item(contentType = "carousel") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(filteredCollections, key = { it.key }) { collection ->
                             AlbumCard(
@@ -409,7 +409,7 @@ fun LibraryScreen(
             }
 
             if (allTracks.isNotEmpty()) {
-                item {
+                item(contentType = "block") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -529,7 +529,7 @@ fun LibraryScreen(
                 }
 
                 if (displayedTracks.isEmpty()) {
-                    item {
+                    item(contentType = "block") {
                         EmptyState(
                             title = "Ничего не найдено",
                             message = "Попробуйте изменить запрос",
@@ -538,7 +538,7 @@ fun LibraryScreen(
                     }
                 }
             } else if (filteredCollections.isEmpty() && trackQuery.isNotBlank()) {
-                item {
+                item(contentType = "block") {
                     EmptyState(
                         title = "Ничего не найдено",
                         message = "В библиотеке нет совпадений по «$trackQuery»",
@@ -546,7 +546,7 @@ fun LibraryScreen(
                     )
                 }
             } else {
-                item {
+                item(contentType = "block") {
                     EmptyState(
                         title = "Пока пусто",
                         message = "Лайкните трек или загрузите свой аудиофайл",

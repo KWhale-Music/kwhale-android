@@ -890,7 +890,7 @@ private fun MiniPlayer(
             ) + fadeOut(tween(140))
         },
     ) {
-        val pillShape = RoundedCornerShape(28.dp)
+        val pillShape = MaterialTheme.shapes.extraLarge
         Surface(
             modifier = Modifier
                 .widthIn(max = 640.dp)
@@ -1069,7 +1069,7 @@ private fun AddToPlaylistSheet(
                                 CoverArt(
                                     imageUrl = playlist.imageUrl(app.api),
                                     modifier = Modifier.size(44.dp),
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = MaterialTheme.shapes.small,
                                 )
                             },
                             trailingContent = {

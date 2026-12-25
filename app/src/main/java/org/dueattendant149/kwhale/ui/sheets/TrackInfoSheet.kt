@@ -65,7 +65,7 @@ fun TrackInfoSheet(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
-            info == null -> CircularProgressIndicator(
+            info == null -> org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
             )
             else -> {

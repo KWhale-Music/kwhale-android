@@ -167,7 +167,7 @@ fun ProfileScreen(
             bottom = 28.dp + miniPlayerBottom,
         ),
     ) {
-        item {
+        item(contentType = "block") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -199,7 +199,7 @@ fun ProfileScreen(
                 }
             }
         }
-        item {
+        item(contentType = "block") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -215,7 +215,7 @@ fun ProfileScreen(
             }
         }
         if (enrichments.isNotEmpty()) {
-            item {
+            item(contentType = "text") {
                 Text(
                     "Предложения по метаданным",
                     style = MaterialTheme.typography.titleSmall,
@@ -255,17 +255,17 @@ fun ProfileScreen(
                 )
             }
         }
-        item { HorizontalDivider(Modifier.padding(horizontal = 20.dp)) }
-        item {
+        item(contentType = "divider") { HorizontalDivider(Modifier.padding(horizontal = 20.dp)) }
+        item(contentType = "row") {
             ProfileRow("Изменить профиль и пароль", Icons.Rounded.Edit, { showEditProfile = true })
         }
-        item {
+        item(contentType = "row") {
             ProfileRow("История", Icons.Rounded.History, onHistory)
         }
-        item {
+        item(contentType = "row") {
             ProfileRow("Скачано", Icons.Rounded.CloudDownload, onDownloads)
         }
-        item {
+        item(contentType = "row") {
             Column {
                 ProfileRow(
                     title = if (uploading) "Загружаем трек…" else "Загрузить трек",
@@ -285,25 +285,25 @@ fun ProfileScreen(
                 }
             }
         }
-        item { HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
-        item {
+        item(contentType = "divider") { HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
+        item(contentType = "row") {
             ProfileRow("Оформление", Icons.Rounded.Palette, onAppearance)
         }
-        item {
+        item(contentType = "row") {
             ProfileRow("Настройки", Icons.Rounded.Settings, onSettings)
         }
-        item {
+        item(contentType = "row") {
             ProfileRow(
                 title = "Проверить обновления",
                 icon = Icons.Rounded.SystemUpdate,
                 onClick = { app.updater.checkManual() },
             )
         }
-        item {
+        item(contentType = "divider") {
             ProfileRow("О приложении", Icons.Rounded.Info, onClick = { showAbout = true })
         }
-        item { HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
-        item {
+        item(contentType = "divider") { HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
+        item(contentType = "row") {
             ProfileRow(
                 title = "Выйти",
                 icon = Icons.AutoMirrored.Rounded.Logout,
@@ -452,7 +452,7 @@ private fun EnrichmentCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(

@@ -183,7 +183,7 @@ fun DownloadsScreen(
                             CoverArt(
                                 imageUrl = meta?.coverUrl,
                                 modifier = Modifier.size(48.dp),
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 seed = meta?.title ?: active.remoteId,
                             )
                         },
@@ -233,7 +233,7 @@ fun DownloadsScreen(
                             CoverArt(
                                 imageUrl = item.coverUrl,
                                 modifier = Modifier.size(48.dp),
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 seed = item.title,
                             )
                         },

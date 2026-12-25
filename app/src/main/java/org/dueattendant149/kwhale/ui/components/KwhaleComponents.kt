@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +52,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -222,7 +224,7 @@ fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
 fun CoverArt(
     imageUrl: String?,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(8.dp),
+    shape: Shape = MaterialTheme.shapes.small,
     iconSize: Int = 20,
     seed: String = "",
     showInitial: Boolean = true,
@@ -351,7 +353,7 @@ fun CoverArt(
 @Composable
 fun ShimmerBox(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(8.dp),
+    shape: Shape = MaterialTheme.shapes.small,
 ) {
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
     if (rememberReducedMotionEnabled()) {
@@ -393,15 +395,15 @@ fun TrackRowSkeleton(modifier: Modifier = Modifier, withNumber: Boolean = false)
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (withNumber) {
-            ShimmerBox(Modifier.width(26.dp).height(12.dp), RoundedCornerShape(4.dp))
+            ShimmerBox(Modifier.width(26.dp).height(12.dp), MaterialTheme.shapes.extraSmall)
             Spacer(Modifier.width(KwhaleSpacing.xs))
         }
         ShimmerBox(Modifier.size(KwhaleSpacing.cover), RoundedCornerShape(10.dp))
         Spacer(Modifier.width(KwhaleSpacing.sm))
         Column(Modifier.weight(1f)) {
-            ShimmerBox(Modifier.fillMaxWidth(0.62f).height(14.dp), RoundedCornerShape(4.dp))
+            ShimmerBox(Modifier.fillMaxWidth(0.62f).height(14.dp), MaterialTheme.shapes.extraSmall)
             Spacer(Modifier.height(6.dp))
-            ShimmerBox(Modifier.fillMaxWidth(0.38f).height(11.dp), RoundedCornerShape(4.dp))
+            ShimmerBox(Modifier.fillMaxWidth(0.38f).height(11.dp), MaterialTheme.shapes.extraSmall)
         }
     }
 }
@@ -417,9 +419,9 @@ fun CardCarouselSkeleton(modifier: Modifier = Modifier, cardWidth: Int = 140, co
             Column(Modifier.width(cardWidth.dp)) {
                 ShimmerBox(Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(10.dp))
                 Spacer(Modifier.height(KwhaleSpacing.xs))
-                ShimmerBox(Modifier.fillMaxWidth(0.8f).height(12.dp), RoundedCornerShape(4.dp))
+                ShimmerBox(Modifier.fillMaxWidth(0.8f).height(12.dp), MaterialTheme.shapes.extraSmall)
                 Spacer(Modifier.height(5.dp))
-                ShimmerBox(Modifier.fillMaxWidth(0.55f).height(10.dp), RoundedCornerShape(4.dp))
+                ShimmerBox(Modifier.fillMaxWidth(0.55f).height(10.dp), MaterialTheme.shapes.extraSmall)
             }
         }
     }
@@ -481,7 +483,7 @@ fun TrackRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.medium)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -525,7 +527,7 @@ fun TrackRow(
                     Spacer(Modifier.width(6.dp))
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                     ) {
                         Text(
                             text = "E",
@@ -551,7 +553,7 @@ fun TrackRow(
                     modifier = if (onArtistClick != null) {
                         Modifier
                             .weight(1f, fill = false)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(MaterialTheme.shapes.extraSmall)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = LocalIndication.current,
@@ -681,7 +683,7 @@ fun TrackTile(
             overflow = TextOverflow.Ellipsis,
             modifier = if (onArtistClick != null) {
                 Modifier
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(MaterialTheme.shapes.extraSmall)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = LocalIndication.current,
@@ -786,7 +788,7 @@ fun AlbumCard(
             overflow = TextOverflow.Ellipsis,
             modifier = if (onArtistClick != null) {
                 Modifier
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(MaterialTheme.shapes.extraSmall)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = LocalIndication.current,
@@ -1060,9 +1062,7 @@ fun ErrorState(
 
 @Composable
 fun LoadingState(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        androidx.compose.material3.CircularProgressIndicator()
-    }
+    org.dueattendant149.kwhale.design.KwhaleCenteredLoading(modifier = modifier)
 }
 
 data class ExpressiveSegment<T>(
@@ -1079,6 +1079,7 @@ data class ExpressiveSegment<T>(
  * (and 4.dp on press), while the active segment springs to a full 22.dp pill
  * on a tonal secondaryContainer surface.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun <T> ExpressiveConnectedGroup(
     options: List<ExpressiveSegment<T>>,
@@ -1089,10 +1090,21 @@ fun <T> ExpressiveConnectedGroup(
     equalWidth: Boolean = true,
 ) {
     if (options.isEmpty()) return
+    val reducedMotion = rememberReducedMotionEnabled()
+    val spatialSpec = if (reducedMotion) {
+        androidx.compose.animation.core.snap()
+    } else {
+        MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.Dp>()
+    }
+    val effectsSpec = if (reducedMotion) {
+        androidx.compose.animation.core.snap()
+    } else {
+        MaterialTheme.motionScheme.fastEffectsSpec<Color>()
+    }
     val outerRadius = if (compact) 18.dp else 22.dp
     val innerRestRadius = if (compact) 6.dp else 8.dp
     val innerPressedRadius = 4.dp
-    val height = if (compact) 38.dp else 44.dp
+    val height = if (compact) 40.dp else 48.dp
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -1114,7 +1126,7 @@ fun <T> ExpressiveConnectedGroup(
                     pressed && !isFirst -> innerPressedRadius
                     else -> baseStart
                 },
-                animationSpec = KwhaleMotion.springy(),
+                animationSpec = spatialSpec,
                 label = "exprStartRadius",
             )
             val targetEnd by animateDpAsState(
@@ -1123,7 +1135,7 @@ fun <T> ExpressiveConnectedGroup(
                     pressed && !isLast -> innerPressedRadius
                     else -> baseEnd
                 },
-                animationSpec = KwhaleMotion.springy(),
+                animationSpec = spatialSpec,
                 label = "exprEndRadius",
             )
             val containerColor by animateColorAsState(
@@ -1132,7 +1144,7 @@ fun <T> ExpressiveConnectedGroup(
                     pressed -> MaterialTheme.colorScheme.surfaceContainerHighest
                     else -> MaterialTheme.colorScheme.surfaceContainerHigh
                 },
-                animationSpec = tween(durationMillis = KwhaleMotion.durationFast),
+                animationSpec = effectsSpec,
                 label = "exprContainerColor",
             )
             val contentColor by animateColorAsState(
@@ -1141,7 +1153,7 @@ fun <T> ExpressiveConnectedGroup(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                animationSpec = tween(durationMillis = KwhaleMotion.durationFast),
+                animationSpec = effectsSpec,
                 label = "exprContentColor",
             )
 
@@ -1158,6 +1170,7 @@ fun <T> ExpressiveConnectedGroup(
                 color = containerColor,
                 contentColor = contentColor,
                 modifier = itemModifier
+                    .minimumInteractiveComponentSize()
                     .height(height)
                     .pressScale(interaction)
                     .clip(shape)

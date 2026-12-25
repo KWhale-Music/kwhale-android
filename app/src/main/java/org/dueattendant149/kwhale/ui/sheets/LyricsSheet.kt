@@ -205,7 +205,7 @@ fun LyricsSheet(
                             .padding(32.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator()
+                        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
                     }
                 }
                 error -> {
@@ -228,7 +228,11 @@ fun LyricsSheet(
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp),
                         ) {
-                            itemsIndexed(lines) { index, line ->
+                            itemsIndexed(
+                                items = lines,
+                                key = { index, line -> "${line.startMs}:$index" },
+                                contentType = { _, _ -> "lyric_line" },
+                            ) { index, line ->
                                 val active = index == activeIndex
                                 // Same type style for every line — changing the font
                                 // size on activation re-laid out the whole list and

@@ -226,7 +226,7 @@ fun SearchScreen(
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(28.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {
                 focusManager.clearFocus()
@@ -283,7 +283,7 @@ fun SearchScreen(
             } else if (refineError != null && results != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 4.dp),
@@ -337,7 +337,7 @@ fun SearchScreen(
                             },
                         )
                     }
-                    items(history.take(6)) { q ->
+                    items(history.take(6), key = { "hist:$it" }, contentType = { "history" }) { q ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -366,7 +366,7 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(horizontal = 20.dp),
                         ) {
-                            items(genres.take(12)) { genre ->
+                            items(genres.take(12), key = { it.id }, contentType = { "genre" }) { genre ->
                                 FilterChip(
                                     selected = false,
                                     onClick = {
@@ -386,7 +386,7 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(horizontal = 20.dp),
                         ) {
-                            items(topArtists) { artist ->
+                            items(topArtists, key = { it.id }, contentType = { "artist" }) { artist ->
                                 ArtistCard(
                                     artist = artist,
                                     api = app.api,
@@ -511,7 +511,7 @@ fun SearchScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             contentPadding = PaddingValues(horizontal = 20.dp),
                                         ) {
-                                            items(filteredAlbums) { album ->
+                                            items(filteredAlbums, key = { it.id }, contentType = { "album" }) { album ->
                                                 AlbumCard(
                                                     album = album,
                                                     api = app.api,
@@ -532,7 +532,7 @@ fun SearchScreen(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         contentPadding = PaddingValues(horizontal = 20.dp),
                                     ) {
-                                        items(playlists) { playlist ->
+                                        items(playlists, key = { it.id }, contentType = { "playlist" }) { playlist ->
                                             PlaylistCard(
                                                 playlist = playlist,
                                                 api = app.api,
@@ -549,7 +549,7 @@ fun SearchScreen(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         contentPadding = PaddingValues(horizontal = 20.dp),
                                     ) {
-                                        items(artists) { artist ->
+                                        items(artists, key = { it.id }, contentType = { "artist" }) { artist ->
                                             ArtistCard(
                                                 artist = artist,
                                                 api = app.api,
@@ -619,7 +619,7 @@ private fun TopResult(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
@@ -649,7 +649,7 @@ private fun TopResult(
                     overflow = TextOverflow.Ellipsis,
                     modifier = if (onArtistClick != null) {
                         Modifier
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(MaterialTheme.shapes.extraSmall)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = LocalIndication.current,

@@ -127,7 +127,7 @@ fun QueueSheet(
                         CoverArt(
                             imageUrl = track.coverUrl,
                             modifier = Modifier.size(44.dp),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                         )
                     },
                     trailingContent = {
@@ -233,7 +233,7 @@ fun QueueSheet(
                                     CoverArt(
                                         imageUrl = track.coverUrl,
                                         modifier = Modifier.size(40.dp),
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = MaterialTheme.shapes.small,
                                     )
                                 },
                                 trailingContent = {
