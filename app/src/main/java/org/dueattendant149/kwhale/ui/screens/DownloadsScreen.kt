@@ -32,7 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,9 +66,9 @@ fun DownloadsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHost.current
-    val allDownloaded by app.downloadObserver.downloadedTracks.collectAsState()
-    val activeDownloads by app.downloadObserver.activeDownloads.collectAsState()
-    val playerState by app.player.state.collectAsState()
+    val allDownloaded by app.downloadObserver.downloadedTracks.collectAsStateWithLifecycle()
+    val activeDownloads by app.downloadObserver.activeDownloads.collectAsStateWithLifecycle()
+    val playerState by app.player.state.collectAsStateWithLifecycle()
     val items = remember(allDownloaded) { allDownloaded.filter { it.file().exists() } }
     val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
     var showClearDialog by remember { mutableStateOf(false) }

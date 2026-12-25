@@ -40,7 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,10 +75,10 @@ fun TrackMenuSheet(
     onRemoveFromPlaylist: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val likedOverrides by app.reactions.likedOverrides.collectAsState()
-    val dislikedOverrides by app.reactions.dislikedOverrides.collectAsState()
-    val censorshipOverrides by app.reactions.censorshipOverrides.collectAsState()
-    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsState()
+    val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val dislikedOverrides by app.reactions.dislikedOverrides.collectAsStateWithLifecycle()
+    val censorshipOverrides by app.reactions.censorshipOverrides.collectAsStateWithLifecycle()
+    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsStateWithLifecycle()
 
     val liked = app.reactions.isLiked(track.id, track.isLiked, likedOverrides)
     val disliked = app.reactions.isDisliked(track.id, track.isDisliked, dislikedOverrides)

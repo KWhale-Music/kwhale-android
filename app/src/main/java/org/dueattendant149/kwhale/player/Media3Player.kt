@@ -28,6 +28,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,6 +108,9 @@ class Media3Player(
         ),
     )
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
+
+    private val _position = MutableStateFlow(PlaybackPosition())
+    val position: StateFlow<PlaybackPosition> = _position.asStateFlow()
 
     private val _playbackError = MutableStateFlow<String?>(null)
     val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
@@ -413,9 +420,17 @@ class Media3Player(
         attachControllerListener(controllerFuture, attempt = 0)
 
         scope.launch {
-            while (isActive) {
-                publish()
-                delay(250)
+            combine(
+                _state.map { it.isPlaying }.distinctUntilChanged(),
+                _position.subscriptionCount.map { it > 0 }.distinctUntilChanged(),
+            ) { isPlaying, hasSubscribers ->
+                isPlaying && hasSubscribers
+            }.distinctUntilChanged().collectLatest { shouldTick ->
+                if (!shouldTick) return@collectLatest
+                while (isActive) {
+                    publishPosition()
+                    delay(250)
+                }
             }
         }
     }
@@ -508,6 +523,10 @@ class Media3Player(
                 isBuffering = true,
                 shuffle = planner.shuffleEnabled,
                 repeatMode = desiredRepeatMode,
+                durationMs = plannedTracks[safeIndex].durationSec * 1000L,
+            )
+            _position.value = PlaybackPosition(
+                positionMs = 0L,
                 durationMs = plannedTracks[safeIndex].durationSec * 1000L,
             )
             if (settings.autoOpenPlayerOnPlay) {
@@ -714,8 +733,9 @@ class Media3Player(
         val target = positionMs.coerceIn(0L, duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
         current.seekTo(target)
         // Optimistically update exposed position immediately so UI sliders do
-        // not snap back to the stale tick before the next 1s telemetry poll.
-        _state.value = _state.value.copy(positionMs = target)
+        // not snap back to the stale tick before the next poll.
+        lastKnownPositionMs = target
+        _position.value = PlaybackPosition(positionMs = target, durationMs = duration)
         queue.getOrNull(current.currentMediaItemIndex)?.let {
             events.seek(it, currentSurface, target, currentMixId)
         }
@@ -877,6 +897,7 @@ class Media3Player(
             shuffle = planner.shuffleEnabled,
             repeatMode = desiredRepeatMode,
         )
+        _position.value = PlaybackPosition()
     }
 
     fun release() {
@@ -887,6 +908,16 @@ class Media3Player(
         controller?.release()
         controller = null
         MediaController.releaseFuture(controllerFuture)
+    }
+
+    private fun publishPosition() {
+        val current = controller ?: return
+        val pos = current.currentPosition.coerceAtLeast(0L)
+        if (pos > 0L) lastKnownPositionMs = pos
+        val duration = current.duration.takeIf { it > 0L }
+            ?: _state.value.durationMs.takeIf { it > 0L }
+            ?: 0L
+        _position.value = PlaybackPosition(positionMs = pos, durationMs = duration)
     }
 
     private fun publish() {
@@ -904,6 +935,7 @@ class Media3Player(
                         repeatMode = desiredRepeatMode,
                     )
                 }
+                _position.value = PlaybackPosition()
                 return
             }
             // Service has items but local planner is empty (cold start / reconnect):
@@ -913,16 +945,19 @@ class Media3Player(
             val fallback = fallbackTrackFromMediaItem(current.currentMediaItem, current.duration, liked)
             val singleQ = listOfNotNull(fallback)
             if (singleQ.isNotEmpty()) {
+                val pos = current.currentPosition.coerceAtLeast(0L)
+                if (pos > 0L) lastKnownPositionMs = pos
+                val duration = current.duration.takeIf { it > 0L } ?: (singleQ.first().durationSec * 1000L)
                 _state.value = PlaybackState(
                     queue = singleQ,
                     index = 0,
                     isPlaying = current.isPlaying,
                     isBuffering = current.playbackState == Player.STATE_BUFFERING,
-                    positionMs = current.currentPosition.coerceAtLeast(0L),
                     shuffle = planner.shuffleEnabled,
                     repeatMode = desiredRepeatMode,
-                    durationMs = current.duration.takeIf { it > 0L } ?: (singleQ.first().durationSec * 1000L),
+                    durationMs = duration,
                 )
+                _position.value = PlaybackPosition(positionMs = pos, durationMs = duration)
                 return
             }
         }
@@ -939,11 +974,11 @@ class Media3Player(
             index = safeIdx,
             isPlaying = current.isPlaying,
             isBuffering = current.playbackState == Player.STATE_BUFFERING,
-            positionMs = pos,
             shuffle = planner.shuffleEnabled,
             repeatMode = desiredRepeatMode,
             durationMs = duration,
         )
+        _position.value = PlaybackPosition(positionMs = pos, durationMs = duration)
     }
 
     private fun appReactionsIsLikedFallback(remoteId: String): Boolean =

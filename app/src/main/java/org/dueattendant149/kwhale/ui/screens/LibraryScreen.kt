@@ -50,7 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,11 +108,11 @@ fun LibraryScreen(
     val snackbar = LocalSnackbarHost.current
     val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
 
-    val libState by app.library.state.collectAsState()
-    val likedOverrides by app.reactions.likedOverrides.collectAsState()
-    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsState()
-    val activeDownloads by app.downloadObserver.activeDownloads.collectAsState()
-    val playerState by app.player.state.collectAsState()
+    val libState by app.library.state.collectAsStateWithLifecycle()
+    val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsStateWithLifecycle()
+    val activeDownloads by app.downloadObserver.activeDownloads.collectAsStateWithLifecycle()
+    val playerState by app.player.state.collectAsStateWithLifecycle()
     val currentRemoteId = playerState.current?.remoteId
 
     var selectedSort by remember { mutableStateOf("default") }

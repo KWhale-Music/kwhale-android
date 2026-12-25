@@ -75,7 +75,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
+import org.dueattendant149.kwhale.player.PlaybackPosition
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -161,7 +163,7 @@ fun KwhaleRoot(
     onDeepLinkHandled: () -> Unit = {},
 ) {
     val navController = rememberNavController()
-    val playerState by app.player.state.collectAsState()
+    val playerState by app.player.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -607,7 +609,7 @@ fun KwhaleRoot(
                     activeIndex = playerState.index,
                     isPlaying = playerState.isPlaying,
                     isBuffering = playerState.isBuffering,
-                    progress = playerState.progress,
+                    positionFlow = app.player.position,
                     reducedMotion = reducedMotion,
                     onOpen = { showPlayer = true },
                     onToggle = app.player::toggle,
@@ -681,7 +683,7 @@ fun KwhaleRoot(
             LyricsSheet(
                 app = app,
                 track = lyricsTrack,
-                positionMs = playerState.positionMs,
+                positionFlow = app.player.position,
                 onDismiss = { showLyrics = false },
             )
         }
@@ -809,6 +811,39 @@ fun KwhaleRoot(
 }
 
 @Composable
+private fun MiniPlayerProgressBar(
+    positionFlow: StateFlow<PlaybackPosition>,
+    isBuffering: Boolean,
+) {
+    if (isBuffering) {
+        LinearProgressIndicator(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = Color.Transparent,
+        )
+        return
+    }
+    val position by positionFlow.collectAsStateWithLifecycle()
+    // The player emits position at 4 Hz; animate between ticks so the
+    // hairline does not visibly jump. Isolated here so MiniPlayer does not recompose.
+    val animatedProgress by animateFloatAsState(
+        targetValue = position.progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 240, easing = LinearEasing),
+        label = "miniProgress",
+    )
+    LinearProgressIndicator(
+        progress = { animatedProgress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = Color.Transparent,
+    )
+}
+
+@Composable
 private fun MiniPlayer(
     visible: MutableTransitionState<Boolean>,
     track: UiTrack?,
@@ -816,7 +851,7 @@ private fun MiniPlayer(
     activeIndex: Int,
     isPlaying: Boolean,
     isBuffering: Boolean,
-    progress: Float,
+    positionFlow: StateFlow<PlaybackPosition>,
     reducedMotion: Boolean,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
@@ -831,14 +866,6 @@ private fun MiniPlayer(
         activeIndex = safeActive,
         reducedMotion = reducedMotion,
         onSelectPage = onJumpTo,
-    )
-
-    // The player emits progress once per second; animate between ticks so the
-    // hairline does not visibly jump.
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 240, easing = LinearEasing),
-        label = "miniProgress",
     )
 
     AnimatedVisibility(
@@ -886,24 +913,10 @@ private fun MiniPlayer(
             shadowElevation = 8.dp,
         ) {
             Column {
-                if (isBuffering) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Transparent,
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Transparent,
-                    )
-                }
+                MiniPlayerProgressBar(
+                    positionFlow = positionFlow,
+                    isBuffering = isBuffering,
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

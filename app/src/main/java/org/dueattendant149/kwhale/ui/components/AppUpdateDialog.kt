@@ -19,7 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,7 +35,7 @@ import org.dueattendant149.kwhale.update.AppUpdater
  */
 @Composable
 fun AppUpdateDialog(updater: AppUpdater, currentVersionName: String) {
-    val state by updater.state.collectAsState()
+    val state by updater.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? Activity
 

@@ -44,6 +44,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
+import org.dueattendant149.kwhale.player.PlaybackPosition
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -64,9 +67,11 @@ import org.dueattendant149.kwhale.ui.components.ErrorState
 fun LyricsSheet(
     app: KwhaleApp,
     track: Track,
-    positionMs: Long,
+    positionFlow: StateFlow<PlaybackPosition>,
     onDismiss: () -> Unit,
 ) {
+    val position by positionFlow.collectAsStateWithLifecycle()
+    val positionMs = position.positionMs
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current

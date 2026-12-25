@@ -82,7 +82,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
+import org.dueattendant149.kwhale.player.PlaybackPosition
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -142,15 +144,15 @@ fun PlayerScreen(
     val reducedMotion = rememberReducedMotionEnabled()
 
     val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    val content = if (isLight) MaterialTheme.colorScheme.onSurface else Color.White
-    val secondary = content.copy(alpha = 0.62f)
+    val content = if (isLight) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.inverseSurface
+    val secondary = content.copy(alpha = 0.68f)
     val accent = MaterialTheme.colorScheme.primary
 
-    val likedOverrides by app.reactions.likedOverrides.collectAsState()
-    val dislikedOverrides by app.reactions.dislikedOverrides.collectAsState()
-    val censorshipOverrides by app.reactions.censorshipOverrides.collectAsState()
-    val censorshipInFlight by app.reactions.censorshipInFlight.collectAsState()
-    val playbackError by app.player.playbackError.collectAsState()
+    val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val dislikedOverrides by app.reactions.dislikedOverrides.collectAsStateWithLifecycle()
+    val censorshipOverrides by app.reactions.censorshipOverrides.collectAsStateWithLifecycle()
+    val censorshipInFlight by app.reactions.censorshipInFlight.collectAsStateWithLifecycle()
+    val playbackError by app.player.playbackError.collectAsStateWithLifecycle()
 
     val trackKey = track.remoteId ?: track.id.toString()
     val liked = app.reactions.isLiked(trackKey, track.isLiked, likedOverrides)
@@ -164,29 +166,6 @@ fun PlayerScreen(
     var censorshipDialogOpen by remember(track.remoteId) { mutableStateOf(false) }
 
     var loadingMenu by remember(track.id) { mutableStateOf(false) }
-    var dragValue by remember { mutableStateOf<Float?>(null) }
-    val sliderAnim = remember(track.id) { Animatable(state.progress.coerceIn(0f, 1f)) }
-    LaunchedEffect(state.progress, dragValue) {
-        val dragging = dragValue
-        if (dragging != null) {
-            sliderAnim.snapTo(dragging.coerceIn(0f, 1f))
-        } else {
-            val target = state.progress.coerceIn(0f, 1f)
-            val delta = kotlin.math.abs(target - sliderAnim.value)
-            if (delta > 0.025f) {
-                // Tap-to-seek / track jump / scrub release catches up crisply instead of crawling.
-                sliderAnim.animateTo(
-                    targetValue = target,
-                    animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
-                )
-            } else {
-                sliderAnim.animateTo(
-                    targetValue = target,
-                    animationSpec = tween(durationMillis = 240, easing = LinearEasing),
-                )
-            }
-        }
-    }
 
     val likedAnim = remember { Animatable(1f) }
     var prevLikedTrack by remember { mutableStateOf(track.id to liked) }
@@ -466,50 +445,16 @@ fun PlayerScreen(
 
         Spacer(Modifier.height(KwhaleSpacing.sm))
 
-        // ── progress ─────────────────────────────────────────────────────
-        val sliderValue = dragValue ?: sliderAnim.value
-        Slider(
-            value = sliderValue,
-            onValueChange = { dragValue = it.coerceIn(0f, 1f) },
-            onValueChangeFinished = {
-                val finished = dragValue
-                dragValue = null
-                finished?.let { target ->
-                    val clamped = target.coerceIn(0f, 1f)
-                    scope.launch { sliderAnim.snapTo(clamped) }
-                    app.player.seekTo((clamped * state.durationMs).toLong())
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            thumb = {
-                Box(
-                    Modifier
-                        .size(20.dp)
-                        .background(accent, CircleShape),
-                )
-            },
-            colors = SliderDefaults.colors(
-                activeTrackColor = accent,
-                inactiveTrackColor = content.copy(alpha = 0.22f),
-            ),
+        // ── progress (isolated leaf composable so PlayerScreen does not recompose at 4 Hz) ──
+        PlayerSeekBar(
+            trackId = track.id,
+            positionFlow = app.player.position,
+            fallbackDurationMs = state.durationMs,
+            accent = accent,
+            content = content,
+            secondary = secondary,
+            onSeek = app.player::seekTo,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = formatVkTime(
-                    dragValue?.let { (it * state.durationMs).toLong() } ?: state.positionMs,
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = secondary,
-            )
-            Text(
-                text = formatVkTime(state.durationMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = secondary,
-            )
-        }
 
         Spacer(Modifier.height(KwhaleSpacing.md))
 
@@ -564,7 +509,7 @@ fun PlayerScreen(
                         scaleY = playScale
                     }
                     .clip(CircleShape)
-                    .background(if (isLight) content.copy(alpha = 0.12f) else Color.White)
+                    .background(if (isLight) content.copy(alpha = 0.12f) else MaterialTheme.colorScheme.inverseSurface)
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
                         stateDescription = when {
@@ -598,7 +543,7 @@ fun PlayerScreen(
                     Icon(
                         imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (playing) "Пауза" else "Играть",
-                        tint = if (isLight) accent else Color.Black,
+                        tint = if (isLight) accent else MaterialTheme.colorScheme.inverseOnSurface,
                         modifier = Modifier.size(34.dp),
                     )
                 }
@@ -657,7 +602,7 @@ fun PlayerScreen(
                 onClick = {
                     app.reactions.reportCensorshipOneClick(
                         track = track,
-                        positionMs = state.positionMs,
+                        positionMs = app.player.position.value.positionMs,
                         onAlreadyReported = {
                             scope.launch {
                                 val res = snackbarHostState.showSnackbar(
@@ -906,7 +851,7 @@ fun PlayerScreen(
                                 track = track,
                                 reason = reason,
                                 comment = comment,
-                                positionMs = state.positionMs,
+                                positionMs = app.player.position.value.positionMs,
                                 onSaved = { showPlayerMsg("Комментарий сохранён") },
                                 onError = ::showPlayerMsg,
                             )
@@ -998,8 +943,87 @@ private fun EqualizerIndicator(
 }
 
 @Composable
+private fun PlayerSeekBar(
+    trackId: Long,
+    positionFlow: StateFlow<PlaybackPosition>,
+    fallbackDurationMs: Long,
+    accent: Color,
+    content: Color,
+    secondary: Color,
+    onSeek: (Long) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val position by positionFlow.collectAsStateWithLifecycle()
+    val durationMs = position.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
+    val progress = if (durationMs <= 0L) 0f else (position.positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+    var dragValue by remember { mutableStateOf<Float?>(null) }
+    val sliderAnim = remember(trackId) { Animatable(progress) }
+    LaunchedEffect(progress, dragValue) {
+        val dragging = dragValue
+        if (dragging != null) {
+            sliderAnim.snapTo(dragging.coerceIn(0f, 1f))
+        } else {
+            val delta = kotlin.math.abs(progress - sliderAnim.value)
+            if (delta > 0.025f) {
+                sliderAnim.animateTo(
+                    targetValue = progress,
+                    animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
+                )
+            } else {
+                sliderAnim.animateTo(
+                    targetValue = progress,
+                    animationSpec = tween(durationMillis = 240, easing = LinearEasing),
+                )
+            }
+        }
+    }
+
+    val sliderValue = dragValue ?: sliderAnim.value
+    Slider(
+        value = sliderValue,
+        onValueChange = { dragValue = it.coerceIn(0f, 1f) },
+        onValueChangeFinished = {
+            val finished = dragValue
+            dragValue = null
+            finished?.let { target ->
+                val clamped = target.coerceIn(0f, 1f)
+                scope.launch { sliderAnim.snapTo(clamped) }
+                onSeek((clamped * durationMs).toLong())
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        thumb = {
+            Box(
+                Modifier
+                    .size(20.dp)
+                    .background(accent, CircleShape),
+            )
+        },
+        colors = SliderDefaults.colors(
+            activeTrackColor = accent,
+            inactiveTrackColor = content.copy(alpha = 0.22f),
+        ),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = formatVkTime(dragValue?.let { (it * durationMs).toLong() } ?: position.positionMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = secondary,
+        )
+        Text(
+            text = formatVkTime(durationMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = secondary,
+        )
+    }
+}
+
+@Composable
 private fun PlayerBackground(coverUrl: String?, seed: String, isLight: Boolean) {
-    val gradient = remember(seed, isLight) { KwhaleCoverPalette.gradient(seed, isLight) }
+    val gradient = remember(seed, isLight) { KwhaleCoverPalette.gradient(seed, dark = !isLight) }
     // The gradient plate is always painted: while the next cover is loading
     // the old one has already faded out, and a transparent layer would show
     // the window background for a second.
@@ -1024,7 +1048,7 @@ private fun PlayerBackground(coverUrl: String?, seed: String, isLight: Boolean) 
                 .fillMaxSize()
                 .background(
                     if (isLight) MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                    else Color.Black.copy(alpha = 0.52f),
+                    else MaterialTheme.colorScheme.scrim.copy(alpha = 0.52f),
                 ),
         )
     }

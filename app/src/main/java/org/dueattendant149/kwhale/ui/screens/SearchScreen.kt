@@ -38,7 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -114,8 +114,8 @@ fun SearchScreen(
     var searchTick by remember { mutableIntStateOf(0) }
     var immediateSearch by remember { mutableStateOf(false) }
 
-    val likedOverrides by app.reactions.likedOverrides.collectAsState()
-    val playerState by app.player.state.collectAsState()
+    val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val playerState by app.player.state.collectAsStateWithLifecycle()
     val currentRemoteId = playerState.current?.remoteId
     val snackbar = LocalSnackbarHost.current
     val focusManager = LocalFocusManager.current

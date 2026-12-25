@@ -42,7 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,8 +102,8 @@ fun HomeScreen(
     var promptError by remember { mutableStateOf<String?>(null) }
     var loadingMixId by remember { mutableStateOf<String?>(null) }
 
-    val likedOverrides by app.reactions.likedOverrides.collectAsState()
-    val playerState by app.player.state.collectAsState()
+    val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val playerState by app.player.state.collectAsStateWithLifecycle()
     val currentRemoteId = playerState.current?.remoteId
     val snackbar = LocalSnackbarHost.current
     val focusManager = LocalFocusManager.current

@@ -47,7 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,7 +95,7 @@ fun ProfileScreen(
     var email by remember { mutableStateOf(cached?.email ?: app.api.session()?.user?.email ?: "") }
     var avatar by remember { mutableStateOf(cached?.avatar) }
     val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
-    val downloadedTracks by app.downloadObserver.downloadedTracks.collectAsState()
+    val downloadedTracks by app.downloadObserver.downloadedTracks.collectAsStateWithLifecycle()
     val downloadCount = downloadedTracks.count { it.file().exists() }
     var trackCount by remember { mutableStateOf(cached?.trackCount ?: 0) }
     var playlistCount by remember { mutableStateOf(cached?.playlistCount ?: 0) }

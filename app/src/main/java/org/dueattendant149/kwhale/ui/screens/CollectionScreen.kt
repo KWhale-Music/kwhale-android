@@ -70,7 +70,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -164,9 +164,9 @@ fun CollectionScreen(
     var isFollowed by remember { mutableStateOf(cached?.isFollowed ?: false) }
     var isOwned by remember { mutableStateOf(cached?.isOwned ?: false) }
     var actionBusy by remember { mutableStateOf(false) }
-    val likedOverrides by app.reactions.likedOverrides.collectAsState()
-    val playerState by app.player.state.collectAsState()
-    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsState()
+    val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val playerState by app.player.state.collectAsStateWithLifecycle()
+    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsStateWithLifecycle()
     val snackbarHost = LocalSnackbarHost.current
     val listState = rememberLazyListState()
     val showPinnedTitle by remember {
@@ -1294,7 +1294,7 @@ private fun AddTracksSheet(
 ) {
     val scope = rememberCoroutineScope()
     val sheetSnackbar = remember { SnackbarHostState() }
-    val libState by app.library.state.collectAsState()
+    val libState by app.library.state.collectAsStateWithLifecycle()
     val all = libState.tracks
     val ready = !libState.isInitialLoading || all.isNotEmpty()
     val loading = libState.isInitialLoading && all.isEmpty()
