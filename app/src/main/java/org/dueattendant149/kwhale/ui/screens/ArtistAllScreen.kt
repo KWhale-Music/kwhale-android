@@ -34,7 +34,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -43,6 +42,7 @@ import org.dueattendant149.kwhale.data.toUi
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.network.model.Album
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
+import org.dueattendant149.kwhale.ui.components.rememberWindowWidthDp
 import org.dueattendant149.kwhale.ui.components.AlbumCard
 import org.dueattendant149.kwhale.ui.components.EmptyState
 import org.dueattendant149.kwhale.ui.components.ErrorState
@@ -299,7 +299,7 @@ private fun ArtistAlbums(
         )
         return
     }
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val screenWidthDp = rememberWindowWidthDp()
     val gridColumns = if (screenWidthDp >= 600) {
         GridCells.Adaptive(minSize = 160.dp)
     } else {

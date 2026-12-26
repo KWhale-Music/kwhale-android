@@ -186,6 +186,18 @@ fun Playlist.coverSeed(): String = title
 
 fun Artist.coverSeed(): String = name
 
+/** Checks Android developer/accessibility setting to disable non-essential infinite animations. */
+@Composable
+fun rememberWindowWidthDp(): Int {
+    val containerWidthPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    return if (containerWidthPx > 0) {
+        with(density) { containerWidthPx.toDp().value.toInt() }
+    } else {
+        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    }
+}
+
 @Composable
 private fun isDarkTheme(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
@@ -958,8 +970,23 @@ fun BlurredCoverBackground(
     val gradient = remember(seed, dark) { KwhaleCoverPalette.gradient(seed, dark) }
     Box(modifier.fillMaxSize()) {
         if (!imageUrl.isNullOrBlank()) {
+            val context = LocalContext.current
+            val smallUrl = remember(imageUrl) {
+                if (imageUrl.contains("/images/") && imageUrl.contains("size=lg")) {
+                    imageUrl.replace("size=lg", "size=sm")
+                } else {
+                    imageUrl
+                }
+            }
+            val request = remember(smallUrl) {
+                ImageRequest.Builder(context)
+                    .data(smallUrl)
+                    .size(128)
+                    .crossfade(false)
+                    .build()
+            }
             AsyncImage(
-                model = imageUrl,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

@@ -1,8 +1,11 @@
 package org.dueattendant149.kwhale.download
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -47,6 +50,7 @@ data class DownloadQueueItem(
  */
 class DownloadQueueStore(
     private val queueFile: File,
+    deferLoad: Boolean = false,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -55,8 +59,31 @@ class DownloadQueueStore(
     private val serializer = ListSerializer(DownloadQueueItem.serializer())
     private val lock = Any()
     private val needsDrain = AtomicBoolean(false)
-    private val _items = MutableStateFlow(readLocked())
+
+    @Volatile
+    private var diskLoaded = !deferLoad
+    private val _items = MutableStateFlow(if (deferLoad) emptyList() else readLocked())
     val items: StateFlow<List<DownloadQueueItem>> = _items.asStateFlow()
+
+    /** Hydrates queued items off the main thread while preserving any items added early. */
+    fun hydrateAsync(scope: CoroutineScope) {
+        if (diskLoaded) return
+        scope.launch(Dispatchers.IO) {
+            synchronized(lock) {
+                if (diskLoaded) return@launch
+                val fromDisk = readLocked()
+                val existing = _items.value
+                val merged = if (existing.isEmpty()) {
+                    fromDisk
+                } else {
+                    val existingIds = existing.mapTo(HashSet()) { it.remoteId }
+                    fromDisk.filterNot { it.remoteId in existingIds } + existing
+                }
+                _items.value = merged
+                diskLoaded = true
+            }
+        }
+    }
 
     fun all(): List<DownloadQueueItem> = _items.value
 

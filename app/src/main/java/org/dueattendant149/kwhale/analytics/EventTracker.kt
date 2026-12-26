@@ -54,9 +54,13 @@ class EventTracker(
         private set
 
     init {
-        loadFromDisk()
-        if (pending.isNotEmpty()) {
-            flush()
+        if (diskFile != null) {
+            scope.launch(Dispatchers.IO) {
+                loadFromDisk()
+                if (pending.isNotEmpty()) {
+                    flush()
+                }
+            }
         }
     }
 

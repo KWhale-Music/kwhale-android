@@ -120,6 +120,7 @@ class PlaybackService : MediaSessionService() {
                 DefaultMediaSourceFactory(dataSourceFactory)
                     .setLoadErrorHandlingPolicy(loadErrorPolicy),
             )
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .apply {
                 setAudioAttributes(
