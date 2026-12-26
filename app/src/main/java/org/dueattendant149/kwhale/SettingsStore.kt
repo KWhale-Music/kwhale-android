@@ -18,6 +18,15 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean("logged_in", false)
         set(value) { prefs.edit().putBoolean("logged_in", value).apply() }
 
+    /** Non-secret cached user ID for instant cache scoping without main-thread Keystore IPC. */
+    var lastUserId: String?
+        get() = prefs.getString("last_user_id", null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit().apply {
+                if (value.isNullOrBlank()) remove("last_user_id") else putString("last_user_id", value)
+            }.apply()
+        }
+
     var themeMode: ThemeMode
         get() {
             val raw = prefs.getString("theme_mode", ThemeMode.DARK.name).orEmpty()

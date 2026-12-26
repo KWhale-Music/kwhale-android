@@ -35,6 +35,7 @@ import org.dueattendant149.kwhale.network.HostPolicyInterceptor
 import org.dueattendant149.kwhale.network.KwhaleApi
 import org.dueattendant149.kwhale.network.model.Config
 import org.dueattendant149.kwhale.network.model.ReplacedTrackEntry
+import org.dueattendant149.kwhale.network.model.Session
 import org.dueattendant149.kwhale.player.Media3Player
 import org.dueattendant149.kwhale.player.PlaybackCache
 import org.dueattendant149.kwhale.util.suspendRunCatching
@@ -211,9 +212,25 @@ class KwhaleApp : Application() {
         initApiAndEvents(settings.apiBaseUrl)
     }
 
-    fun syncCacheUserScope() {
-        val uid = api.tokenStore.load()?.user?.id?.takeIf { it.isNotBlank() }
+    fun syncCacheUserScopeFromSession(session: Session?) {
+        val uid = session?.user?.id?.takeIf { it.isNotBlank() }
+        settings.lastUserId = uid
         cache.userScope = if (uid != null) "u$uid" else "anon"
+    }
+
+    fun syncCacheUserScope() {
+        // Use the non-secret cached user id immediately so Application.onCreate() never
+        // blocks the main thread on Android Keystore IPC; reconcile asynchronously on IO.
+        val cachedUid = settings.lastUserId
+        cache.userScope = if (cachedUid != null) "u$cachedUid" else "anon"
+        val currentApi = api
+        appScope.launch(Dispatchers.IO) {
+            val uid = runCatching { currentApi.tokenStore.load()?.user?.id?.takeIf { it.isNotBlank() } }.getOrNull()
+            if (uid != settings.lastUserId) {
+                settings.lastUserId = uid
+                cache.userScope = if (uid != null) "u$uid" else "anon"
+            }
+        }
     }
 
     private fun initApiAndEvents(baseUrl: String) {

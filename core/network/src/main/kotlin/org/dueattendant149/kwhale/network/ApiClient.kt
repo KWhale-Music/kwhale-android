@@ -270,16 +270,17 @@ class ApiClient(
         serializer: KSerializer<T>,
     ): T = withContext(Dispatchers.IO) {
         var attempt = 0
-        var ioRetried = false
+        var ioAttempts = 0
         while (true) {
             currentCoroutineContext().ensureActive()
             val response = try {
                 client.newCall(request).awaitResponse()
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (!ioRetried) {
-                    ioRetried = true
-                    delay(IO_RETRY_DELAY_MS)
+                if (ioAttempts < MAX_IO_RETRIES) {
+                    val waitMs = IO_RETRY_DELAYS_MS[ioAttempts]
+                    ioAttempts += 1
+                    delay(waitMs)
                     continue
                 }
                 throw e
@@ -463,9 +464,10 @@ class ApiClient(
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val HEADER_RESPONSE_TIME = "X-Response-Time"
         const val MAX_GET_RETRIES = 2
+        const val MAX_IO_RETRIES = 2
+        val IO_RETRY_DELAYS_MS = longArrayOf(300L, 800L)
         const val BASE_RETRY_DELAY_MS = 300L
         const val RETRY_JITTER_MS = 120L
-        const val IO_RETRY_DELAY_MS = 250L
         const val MIN_RETRY_AFTER_MS = 250L
         const val MAX_RETRY_AFTER_MS = 5_000L
     }

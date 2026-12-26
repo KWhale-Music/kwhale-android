@@ -13,6 +13,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.dueattendant149.kwhale.network.model.Config
 import org.dueattendant149.kwhale.network.model.EnrichmentListPage
 import org.dueattendant149.kwhale.network.model.LibraryRevision
@@ -214,5 +215,34 @@ class RustContractTest {
                 .build(),
         ).execute().close()
         assertEquals("Bearer secret-bearer", seenAuth.get())
+    }
+
+    @Test
+    fun idempotentGetRetriesTransientIoFailureTwiceBeforeSucceeding() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json")
+                    .setBody("""{"status":"ok"}"""),
+            )
+            val api = ApiFactory.createInMemory(
+                config = ApiConfig(
+                    baseUrl = server.url("/v1").toString().trimEnd('/'),
+                    clientVersion = "0.1.31",
+                    deviceId = "test-device",
+                ),
+            )
+            val health = api.health()
+            assertEquals("ok", health.status)
+            assertEquals(3, server.requestCount)
+            api.close()
+        } finally {
+            server.shutdown()
+        }
     }
 }

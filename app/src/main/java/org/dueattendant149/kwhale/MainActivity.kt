@@ -47,7 +47,8 @@ class MainActivity : ComponentActivity() {
         openQueue = intent.getBooleanExtra(EXTRA_OPEN_QUEUE, false)
         openPlayer = intent.getBooleanExtra(EXTRA_OPEN_PLAYER, false)
         pendingDeepLink = extractDeepLink(intent)
-        if (app.api.session() == null) {
+        val session = app.api.session()
+        if (session == null) {
             startActivity(
                 Intent(this, AuthActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -57,6 +58,7 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
+        app.syncCacheUserScopeFromSession(session)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestNotificationPermission()
