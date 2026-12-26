@@ -38,8 +38,8 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import org.dueattendant149.kwhale.ui.components.KwhaleSnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -322,11 +322,9 @@ fun LyricsSheet(
             }
         }
 
-        SnackbarHost(
+        KwhaleSnackbarHost(
             hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 }

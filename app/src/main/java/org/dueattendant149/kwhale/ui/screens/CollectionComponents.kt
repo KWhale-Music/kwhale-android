@@ -30,8 +30,8 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import org.dueattendant149.kwhale.ui.components.KwhaleSnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,49 +80,58 @@ internal fun PlaylistEditTrackRow(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onRemove: () -> Unit,
+    shape: Shape = RoundedCornerShape(18.dp),
 ) {
-    Row(
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = 1.dp),
     ) {
-        CoverArt(
-            imageUrl = track.imageUrl(api, size = "sm"),
-            modifier = Modifier.size(44.dp),
-            shape = MaterialTheme.shapes.small,
-            seed = track.title,
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CoverArt(
+                imageUrl = track.imageUrl(api, size = "sm"),
+                modifier = Modifier.size(44.dp),
+                shape = RoundedCornerShape(12.dp),
+                seed = track.title,
             )
-            Text(
-                text = track.artistLine(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        IconButton(onClick = onMoveUp, enabled = canMoveUp && !removing) {
-            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Переместить выше")
-        }
-        IconButton(onClick = onMoveDown, enabled = canMoveDown && !removing) {
-            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Переместить ниже")
-        }
-        if (removing) {
-            CircularProgressIndicator(
-                modifier = Modifier.padding(12.dp).size(20.dp),
-                strokeWidth = 2.dp,
-            )
-        } else {
-            IconButton(onClick = onRemove) {
-                Icon(Icons.Rounded.Close, contentDescription = "Убрать из плейлиста")
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artistLine(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onMoveUp, enabled = canMoveUp && !removing) {
+                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Переместить выше")
+            }
+            IconButton(onClick = onMoveDown, enabled = canMoveDown && !removing) {
+                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Переместить ниже")
+            }
+            if (removing) {
+                org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(
+                    size = 20.dp,
+                    modifier = Modifier.padding(12.dp),
+                )
+            } else {
+                IconButton(onClick = onRemove) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Убрать из плейлиста")
+                }
             }
         }
     }
@@ -320,7 +330,7 @@ internal fun AddTracksSheet(
                     }
                 }
             }
-            SnackbarHost(
+            KwhaleSnackbarHost(
                 hostState = sheetSnackbar,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
@@ -339,16 +349,16 @@ internal fun LatestReleaseCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(22.dp),
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CoverArt(
                 imageUrl = album.imageUrl(app.api),
                 modifier = Modifier.size(72.dp),
-                shape = MaterialTheme.shapes.medium,
+                shape = RoundedCornerShape(16.dp),
                 iconSize = 24,
                 seed = album.title,
             )

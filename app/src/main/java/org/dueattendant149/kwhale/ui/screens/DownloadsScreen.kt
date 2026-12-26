@@ -26,12 +26,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import org.dueattendant149.kwhale.ui.components.KwhaleLinearProgress
+import org.dueattendant149.kwhale.ui.components.KwhaleMediumTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +55,10 @@ import org.dueattendant149.kwhale.ui.components.EmptyState
 import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceOption
 import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceSheet
 import org.dueattendant149.kwhale.ui.components.ExpressiveConfirmDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 import org.dueattendant149.kwhale.ui.components.SectionHeader
 import org.dueattendant149.kwhale.ui.components.groupedItemShape
@@ -83,19 +85,16 @@ fun DownloadsScreen(
     var showDownloadAllSheet by remember { mutableStateOf(false) }
     var queueingAll by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = "Скачано",
-                    style = MaterialTheme.typography.titleLargeEmphasized,
-                )
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
-                }
-            },
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+    ) {
+        KwhaleMediumTopAppBar(
+            title = "Скачано",
+            onBack = onBack,
+            scrollBehavior = scrollBehavior,
             actions = {
                 IconButton(
                     enabled = !queueingAll,
@@ -171,7 +170,7 @@ fun DownloadsScreen(
                             CoverArt(
                                 imageUrl = meta?.coverUrl,
                                 modifier = Modifier.size(48.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 decodeSizeDp = 72.dp,
                                 seed = meta?.title ?: active.remoteId,
                             )
@@ -202,13 +201,12 @@ fun DownloadsScreen(
                                 when (val st = active.status) {
                                     TrackDownloadStatus.Queued -> {
                                         Spacer(Modifier.height(6.dp))
-                                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                                        KwhaleLinearProgress()
                                     }
                                     is TrackDownloadStatus.Downloading -> {
                                         Spacer(Modifier.height(6.dp))
-                                        LinearProgressIndicator(
+                                        KwhaleLinearProgress(
                                             progress = { st.progressPercent / 100f },
-                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                     else -> Unit
@@ -256,7 +254,7 @@ fun DownloadsScreen(
                             CoverArt(
                                 imageUrl = item.coverUrl,
                                 modifier = Modifier.size(48.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 decodeSizeDp = 72.dp,
                                 seed = item.title,
                             )

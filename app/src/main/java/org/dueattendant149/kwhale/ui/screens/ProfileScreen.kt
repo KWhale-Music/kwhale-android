@@ -33,16 +33,15 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import org.dueattendant149.kwhale.design.KwhaleLoadingIndicator
+import org.dueattendant149.kwhale.ui.components.KwhaleLinearProgress
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -308,10 +307,8 @@ fun ProfileScreen(
                     loading = uploading,
                 )
                 if (uploading) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    KwhaleLinearProgress(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -499,10 +496,7 @@ private fun ProfileRow(
                 modifier = Modifier.weight(1f),
             )
             if (loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                )
+                KwhaleLoadingIndicator(size = 20.dp)
             } else {
                 Icon(
                     Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -535,7 +529,7 @@ private fun EnrichmentCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(
@@ -550,11 +544,10 @@ private fun EnrichmentCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            Row {
-                Button(onClick = onConfirm) { Text("Подтвердить") }
-                Spacer(Modifier.width(8.dp))
-                OutlinedButton(onClick = onReject) { Text("Отклонить") }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(shape = CircleShape, onClick = onConfirm) { Text("Подтвердить") }
+                FilledTonalButton(shape = CircleShape, onClick = onReject) { Text("Отклонить") }
             }
         }
     }

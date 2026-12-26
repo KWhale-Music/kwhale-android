@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -12,10 +11,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -27,6 +24,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,14 +60,12 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -91,12 +87,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.design.isLightColor
+import org.dueattendant149.kwhale.design.KwhaleLoadingIndicator
 import org.dueattendant149.kwhale.design.KwhaleMotion
 import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.design.rememberReducedMotionEnabled
@@ -105,14 +105,24 @@ import org.dueattendant149.kwhale.player.PlaybackState
 import org.dueattendant149.kwhale.player.RepeatMode as PlayerRepeatMode
 import org.dueattendant149.kwhale.ui.components.ArtistPickerSheet
 import org.dueattendant149.kwhale.ui.components.CoverArt
+import org.dueattendant149.kwhale.ui.components.KwhaleSnackbarHost
 import org.dueattendant149.kwhale.ui.components.queuePagerFlingBehavior
 import org.dueattendant149.kwhale.ui.components.rememberSyncedQueuePagerState
+import org.dueattendant149.kwhale.ui.player.CookieMorphShape
 import org.dueattendant149.kwhale.ui.player.EqualizerIndicator
 import org.dueattendant149.kwhale.ui.player.PlayerBackground
 import org.dueattendant149.kwhale.ui.player.PlayerSeekBar
+import org.dueattendant149.kwhale.ui.player.rememberPlayerPalette
 import org.dueattendant149.kwhale.ui.sheets.CensorshipReportSheet
 import kotlin.math.abs
 
+/**
+ * Full-screen player combining:
+ * - PixelPlayer: cover presentation + uniform dynamic tonal palette extracted from cover art
+ * - Echo Music M3: clean straight scrubber (no wavy line, no quality pill), connected reactions,
+ *   12-lobe scalloped M3E Play/Pause morphing to circle, rounded-square Prev/Next + Shuffle/Repeat
+ * - Rhythm: flush 4-segment connected bottom utility strip with live queue counter
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PlayerScreen(
@@ -131,9 +141,12 @@ fun PlayerScreen(
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
 
-    val content = MaterialTheme.colorScheme.onSurface
-    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    val accent = MaterialTheme.colorScheme.primary
+    val isDark = !MaterialTheme.colorScheme.surface.isLightColor()
+    val palette = rememberPlayerPalette(
+        imageUrl = track.coverUrl,
+        fallbackSeed = track.title,
+        dark = isDark,
+    )
 
     val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
     val dislikedOverrides by app.reactions.dislikedOverrides.collectAsStateWithLifecycle()
@@ -167,6 +180,9 @@ fun PlayerScreen(
         }
     }
 
+    val queueList = remember(state.queue) { state.queue }.ifEmpty { listOf(track) }
+    val activeQueueIndex = state.index.coerceIn(0, (queueList.size - 1).coerceAtLeast(0))
+
     val likedAnim = remember { Animatable(1f) }
     var prevLikedTrack by remember { mutableStateOf(track.id to liked) }
     LaunchedEffect(track.id, liked) {
@@ -198,44 +214,58 @@ fun PlayerScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(58.dp),
+                .height(56.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            IconButton(onClick = onClose) {
-                Icon(
-                    Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Свернуть",
-                    tint = content,
-                )
-            }
-            Column(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                Surface(
+                    onClick = onClose,
+                    shape = CircleShape,
+                    color = palette.controlSurface,
+                    contentColor = palette.onControlSurface,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Свернуть",
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
                 Text(
                     text = "Сейчас играет",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = secondary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (state.isPlaying) {
-                        EqualizerIndicator(color = accent, modifier = Modifier.padding(end = 6.dp))
-                    }
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = content,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                if (state.isPlaying) {
+                    Spacer(Modifier.width(8.dp))
+                    EqualizerIndicator(color = palette.accent)
                 }
             }
-            IconButton(onClick = { onShare(track) }) {
-                Icon(
-                    Icons.Rounded.Share,
-                    contentDescription = "Поделиться",
-                    tint = content,
-                )
+            Spacer(Modifier.width(12.dp))
+            Surface(
+                onClick = { onShare(track) },
+                shape = RoundedCornerShape(14.dp),
+                color = palette.controlSurface,
+                contentColor = palette.onControlSurface,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.Share,
+                        contentDescription = "Поделиться",
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
         }
     }
@@ -247,27 +277,30 @@ fun PlayerScreen(
     ) {
         val shape = RoundedCornerShape(24.dp)
         val swipeEnabled = app.settings.artworkSwipeEnabled
-        val queue = remember(state.queue) { state.queue }.ifEmpty { listOf(track) }
-        val activeIndex = state.index.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
         val pagerState = rememberSyncedQueuePagerState(
-            queueSize = queue.size,
-            activeIndex = activeIndex,
+            queueSize = queueList.size,
+            activeIndex = activeQueueIndex,
             reducedMotion = reducedMotion,
             onSelectPage = app.player::jumpTo,
         )
-        val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
+        val playingScale by animateFloatAsState(
+            targetValue = if (state.isPlaying || reducedMotion) 1f else 0.95f,
+            animationSpec = if (reducedMotion) snap() else KwhaleMotion.springy(),
+            label = "artworkPlayingScale",
+        )
 
         Box(modifier = modifier) {
             HorizontalPager(
                 state = pagerState,
                 flingBehavior = queuePagerFlingBehavior(pagerState),
-                userScrollEnabled = swipeEnabled && queue.size > 1,
+                userScrollEnabled = swipeEnabled && queueList.size > 1,
                 beyondViewportPageCount = 1,
                 contentPadding = PaddingValues(horizontal = horizontalPadding),
                 pageSpacing = 14.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) { page ->
-                val pageTrack = queue.getOrNull(page) ?: track
+                val pageTrack = queueList.getOrNull(page) ?: track
+                val isActivePage = page == activeQueueIndex
                 CoverArt(
                     imageUrl = pageTrack.coverUrl,
                     contentDescription = "Обложка: ${pageTrack.title}",
@@ -278,15 +311,15 @@ fun PlayerScreen(
                             val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
                                 .coerceIn(-1f, 1f)
                             val dist = abs(pageOffset)
-                            val s = if (reducedMotion) 1f else 1f - 0.045f * dist
+                            val swipeScale = if (reducedMotion) 1f else 1f - 0.045f * dist
+                            val s = swipeScale * if (isActivePage) playingScale else 1f
                             scaleX = s
                             scaleY = s
                             alpha = 1f - 0.14f * dist
                             shadowElevation = 0f
                             this.shape = shape
                             clip = true
-                        }
-                        .border(BorderStroke(1.dp, borderColor), shape),
+                        },
                     shape = shape,
                     iconSize = 64,
                     decodeSizeDp = 360.dp,
@@ -299,17 +332,27 @@ fun PlayerScreen(
     @Composable
     fun PlayerPrimaryControls() {
         val dislikeBg by animateColorAsState(
-            targetValue = if (disliked) MaterialTheme.colorScheme.errorContainer else Color.Transparent,
-            animationSpec = if (reducedMotion) snap() else MaterialTheme.motionScheme.fastEffectsSpec(),
+            targetValue = if (disliked) palette.activeChipSurface else palette.controlSurface,
+            animationSpec = if (reducedMotion) snap() else tween(220, easing = KwhaleMotion.emphasized),
             label = "dislikeBg",
         )
+        val dislikeTint by animateColorAsState(
+            targetValue = if (disliked) palette.onActiveChipSurface else palette.onControlSurface,
+            animationSpec = if (reducedMotion) snap() else tween(220, easing = KwhaleMotion.emphasized),
+            label = "dislikeTint",
+        )
         val likeBg by animateColorAsState(
-            targetValue = if (liked) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-            animationSpec = if (reducedMotion) snap() else MaterialTheme.motionScheme.fastEffectsSpec(),
+            targetValue = if (liked) palette.activeChipSurface else palette.controlSurface,
+            animationSpec = if (reducedMotion) snap() else tween(220, easing = KwhaleMotion.emphasized),
             label = "likeBg",
         )
+        val likeTint by animateColorAsState(
+            targetValue = if (liked) palette.onActiveChipSurface else palette.onControlSurface,
+            animationSpec = if (reducedMotion) snap() else tween(220, easing = KwhaleMotion.emphasized),
+            label = "likeTint",
+        )
 
-        // ── title / symmetrical reactions ─────────────────────────────────
+        // ── title / connected reaction pill pair (Echo Music M3) ──────────
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -335,8 +378,12 @@ fun PlayerScreen(
                 Column(Modifier.fillMaxWidth()) {
                     Text(
                         text = shown.title,
-                        style = MaterialTheme.typography.headlineSmallEmphasized,
-                        color = content,
+                        style = MaterialTheme.typography.headlineSmallEmphasized.copy(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp,
+                        ),
+                        color = palette.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable(
@@ -348,10 +395,11 @@ fun PlayerScreen(
                             else shown.artistRemoteId?.let(onOpenArtist)
                         },
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = listOfNotNull(shown.artist, shown.album?.takeIf { it.isNotBlank() }).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = secondary,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                        color = palette.onBackgroundMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable(
@@ -368,77 +416,93 @@ fun PlayerScreen(
                 }
             }
 
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(dislikeBg)
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        stateDescription = if (disliked) "Скрыто" else "Не скрыто"
-                    }
-                    .clickable(onClickLabel = "Скрыть из рекомендаций") {
-                        app.reactions.toggleDislike(
-                            track = track,
-                            surface = "player",
-                            onChanged = { nowDisliked ->
-                                if (nowDisliked && app.settings.skipOnDislike) app.player.next()
-                            },
-                            onError = ::showPlayerMsg,
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
-                    contentDescription = "Скрыть из рекомендаций",
-                    tint = if (disliked) MaterialTheme.colorScheme.error else secondary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-
-            Spacer(Modifier.width(4.dp))
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(likeBg)
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        stateDescription = if (liked) "В моей музыке" else "Не в моей музыке"
-                    }
-                    .clickable(
-                        onClickLabel = if (liked) "Убрать из моей музыки" else "В мою музыку",
-                    ) {
-                        app.reactions.toggleLike(
-                            track = track,
-                            surface = "player",
-                            onError = ::showPlayerMsg,
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = if (liked) "Убрать из моей музыки" else "В мою музыку",
-                    tint = if (liked) accent else secondary,
+            Spacer(Modifier.width(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(
                     modifier = Modifier
-                        .size(24.dp)
-                        .graphicsLayer {
-                            val s = likedAnim.value
-                            scaleX = s
-                            scaleY = s
+                        .size(42.dp)
+                        .clip(
+                            RoundedCornerShape(
+                                topStart = 21.dp,
+                                bottomStart = 21.dp,
+                                topEnd = 8.dp,
+                                bottomEnd = 8.dp,
+                            ),
+                        )
+                        .background(dislikeBg)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            stateDescription = if (disliked) "Скрыто" else "Не скрыто"
+                        }
+                        .clickable(onClickLabel = "Скрыть из рекомендаций") {
+                            app.reactions.toggleDislike(
+                                track = track,
+                                surface = "player",
+                                onChanged = { nowDisliked ->
+                                    if (nowDisliked && app.settings.skipOnDislike) app.player.next()
+                                },
+                                onError = ::showPlayerMsg,
+                            )
                         },
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
+                        contentDescription = "Скрыть из рекомендаций",
+                        tint = dislikeTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(
+                            RoundedCornerShape(
+                                topStart = 8.dp,
+                                bottomStart = 8.dp,
+                                topEnd = 21.dp,
+                                bottomEnd = 21.dp,
+                            ),
+                        )
+                        .background(likeBg)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            stateDescription = if (liked) "В моей музыке" else "Не в моей музыке"
+                        }
+                        .clickable(
+                            onClickLabel = if (liked) "Убрать из моей музыки" else "В мою музыку",
+                        ) {
+                            app.reactions.toggleLike(
+                                track = track,
+                                surface = "player",
+                                onError = ::showPlayerMsg,
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (liked) "Убрать из моей музыки" else "В мою музыку",
+                        tint = likeTint,
+                        modifier = Modifier
+                            .size(21.dp)
+                            .graphicsLayer {
+                                val s = likedAnim.value
+                                scaleX = s
+                                scaleY = s
+                            },
+                    )
+                }
             }
         }
 
         playbackError?.let { errMsg ->
             Spacer(Modifier.height(KwhaleSpacing.xs))
             Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(16.dp),
+                color = palette.errorSurface,
+                contentColor = palette.onErrorSurface,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -448,19 +512,19 @@ fun PlayerScreen(
                     Text(
                         text = errMsg,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        color = palette.onErrorSurface,
                         modifier = Modifier.weight(1f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     TextButton(onClick = { app.player.retryCurrent() }) {
-                        Text("Повторить", color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text("Повторить", color = palette.onErrorSurface)
                     }
                     IconButton(onClick = { app.player.clearError() }) {
                         Icon(
                             Icons.Rounded.Close,
                             contentDescription = "Скрыть ошибку",
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            tint = palette.onErrorSurface,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -468,27 +532,145 @@ fun PlayerScreen(
             }
         }
 
-        Spacer(Modifier.height(KwhaleSpacing.sm))
+        Spacer(Modifier.height(KwhaleSpacing.md))
 
-        // ── continuous M3 scrubber (Draw-phase Canvas, 0 recompositions/sec) ──
+        // ── straight continuous pill scrubber (no wavy line, no quality badge) ──
         PlayerSeekBar(
             trackId = track.id,
             positionFlow = app.player.position,
             fallbackDurationMs = state.durationMs,
-            accent = accent,
-            content = content,
-            secondary = secondary,
+            activeColor = palette.trackActive,
+            inactiveColor = palette.trackInactive,
+            timeColor = palette.onBackgroundMuted,
             onSeek = app.player::seekTo,
         )
 
-        Spacer(Modifier.height(KwhaleSpacing.md))
+        Spacer(Modifier.height(KwhaleSpacing.lg))
 
-        // ── harmonious transport (CircleShape secondary controls + morphing hero primary) ──
+        // ── Echo + Shuffle/Repeat 5-button transport ──────────────────────
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (state.shuffle) palette.activeChipSurface else Color.Transparent)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        stateDescription = if (state.shuffle) "Включено" else "Выключено"
+                    }
+                    .clickable(
+                        onClickLabel = "Перемешать",
+                        onClick = app.player::toggleShuffle,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Shuffle,
+                    contentDescription = "Перемешать",
+                    tint = if (state.shuffle) palette.onActiveChipSurface else palette.onBackgroundMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = palette.controlSurface,
+                contentColor = palette.onControlSurface,
+                modifier = Modifier.size(62.dp),
+                onClick = app.player::previous,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.SkipPrevious,
+                        contentDescription = "Предыдущий",
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+
+            val playInteraction = remember { MutableInteractionSource() }
+            val playPressed by playInteraction.collectIsPressedAsState()
+            val cookieMorph by animateFloatAsState(
+                targetValue = if (state.isPlaying) 1f else 0f,
+                animationSpec = if (reducedMotion) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
+                label = "cookieMorph",
+            )
+            val playScaleState = animateFloatAsState(
+                targetValue = if (playPressed && !reducedMotion) 0.94f else 1f,
+                animationSpec = if (reducedMotion) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
+                label = "playPressScale",
+            )
+            val cookieShape = remember(cookieMorph) { CookieMorphShape(cookieMorph) }
+
+            Box(
+                modifier = Modifier
+                    .size(80.dp)
+                    .graphicsLayer {
+                        val s = playScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clip(cookieShape)
+                    .background(palette.accent)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        stateDescription = when {
+                            state.isBuffering -> "Буферизация"
+                            state.isPlaying -> "Играет"
+                            else -> "Пауза"
+                        }
+                    }
+                    .clickable(
+                        interactionSource = playInteraction,
+                        indication = LocalIndication.current,
+                        onClickLabel = if (state.isPlaying) "Пауза" else "Играть",
+                        onClick = app.player::toggle,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (state.isBuffering) {
+                    KwhaleLoadingIndicator(
+                        size = 28.dp,
+                        color = palette.onAccent,
+                    )
+                } else {
+                    AnimatedContent(
+                        targetState = state.isPlaying,
+                        transitionSpec = {
+                            fadeIn(tween(120)) togetherWith fadeOut(tween(80))
+                        },
+                        label = "playPause",
+                    ) { playing ->
+                        Icon(
+                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playing) "Пауза" else "Играть",
+                            tint = palette.onAccent,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = palette.controlSurface,
+                contentColor = palette.onControlSurface,
+                modifier = Modifier.size(62.dp),
+                onClick = app.player::next,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.SkipNext,
+                        contentDescription = "Следующий",
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+
             val repeatDescription = when (state.repeatMode) {
                 PlayerRepeatMode.OFF -> "Повтор: выключен"
                 PlayerRepeatMode.ALL -> "Повтор: вся очередь"
@@ -496,14 +678,11 @@ fun PlayerScreen(
             }
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(
-                        if (state.repeatMode != PlayerRepeatMode.OFF) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            Color.Transparent
-                        },
+                        if (state.repeatMode != PlayerRepeatMode.OFF) palette.activeChipSurface
+                        else Color.Transparent,
                     )
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
@@ -523,137 +702,11 @@ fun PlayerScreen(
                     },
                     contentDescription = repeatDescription,
                     tint = if (state.repeatMode != PlayerRepeatMode.OFF) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
+                        palette.onActiveChipSurface
                     } else {
-                        secondary
+                        palette.onBackgroundMuted
                     },
-                )
-            }
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(52.dp),
-                onClick = app.player::previous,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.SkipPrevious,
-                        contentDescription = "Предыдущий",
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-            }
-            val playInteraction = remember { MutableInteractionSource() }
-            val playPressed by playInteraction.collectIsPressedAsState()
-            val spatialSpec = if (reducedMotion) {
-                snap<Dp>()
-            } else {
-                MaterialTheme.motionScheme.fastSpatialSpec()
-            }
-            val playCorner by animateDpAsState(
-                targetValue = if (state.isPlaying) 22.dp else 34.dp,
-                animationSpec = spatialSpec,
-                label = "playCornerMorph",
-            )
-            val playScaleState = animateFloatAsState(
-                targetValue = if (playPressed && !reducedMotion) 0.94f else 1f,
-                animationSpec = if (reducedMotion) snap() else MaterialTheme.motionScheme.fastSpatialSpec(),
-                label = "playPressScale",
-            )
-            Box(
-                modifier = Modifier
-                    .width(84.dp)
-                    .height(68.dp)
-                    .graphicsLayer {
-                        val s = playScaleState.value
-                        scaleX = s
-                        scaleY = s
-                    }
-                    .clip(RoundedCornerShape(playCorner))
-                    .background(MaterialTheme.colorScheme.primary)
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        stateDescription = when {
-                            state.isBuffering -> "Буферизация"
-                            state.isPlaying -> "Играет"
-                            else -> "Пауза"
-                        }
-                    }
-                    .clickable(
-                        interactionSource = playInteraction,
-                        indication = LocalIndication.current,
-                        onClickLabel = if (state.isPlaying) "Пауза" else "Играть",
-                        onClick = app.player::toggle,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (state.isBuffering) {
-                    org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(
-                        size = 32.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    AnimatedContent(
-                        targetState = state.isPlaying,
-                        transitionSpec = {
-                            fadeIn(tween(120)) togetherWith fadeOut(tween(80))
-                        },
-                        label = "playPause",
-                    ) { playing ->
-                        Icon(
-                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playing) "Пауза" else "Играть",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(36.dp),
-                        )
-                    }
-                }
-            }
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(52.dp),
-                onClick = app.player::next,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.SkipNext,
-                        contentDescription = "Следующий",
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (state.shuffle) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            Color.Transparent
-                        },
-                    )
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        stateDescription = if (state.shuffle) "Включено" else "Выключено"
-                    }
-                    .clickable(
-                        onClickLabel = "Перемешать",
-                        onClick = app.player::toggleShuffle,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.Shuffle,
-                    contentDescription = "Перемешать",
-                    tint = if (state.shuffle) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        secondary
-                    },
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -661,54 +714,71 @@ fun PlayerScreen(
 
     @Composable
     fun PlayerSecondaryActionsRow() {
-        // Unified utility actions directly on the player surface (no detached pill container).
+        val queueLabel = if (queueList.isNotEmpty()) "${activeQueueIndex + 1} / ${queueList.size}" else "Очередь"
+        val outerStartShape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 10.dp, bottomEnd = 10.dp)
+        val midShape = RoundedCornerShape(10.dp)
+        val outerEndShape = RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 22.dp, bottomEnd = 22.dp)
+
+        // Flush 4-segment connected bottom utility strip (Rhythm)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = KwhaleSpacing.xs),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .height(48.dp)
+                .padding(bottom = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (lyricsEnabled) {
-                PlayerUtilityAction(
+                RhythmStripIconSegment(
                     icon = Icons.Rounded.Lyrics,
-                    label = "Текст",
-                    tint = secondary,
-                    modifier = Modifier.weight(1f),
+                    contentDescription = "Текст",
+                    shape = outerStartShape,
+                    containerColor = palette.stripSurface,
+                    contentColor = palette.onStripSurface,
                     onClick = onLyrics,
+                    modifier = Modifier.width(50.dp).fillMaxHeight(),
                 )
             }
-            PlayerUtilityAction(
+            RhythmStripLabelSegment(
                 icon = if (censorshipReported) Icons.Rounded.Flag else Icons.Outlined.Flag,
-                label = "Цензура",
-                tint = if (censorshipReported) MaterialTheme.colorScheme.error else secondary,
+                label = if (censorshipReported) "Отправлено" else "Цензура",
+                shape = if (lyricsEnabled) midShape else outerStartShape,
+                containerColor = if (censorshipReported) palette.activeChipSurface else palette.stripSurface,
+                contentColor = if (censorshipReported) palette.onActiveChipSurface else palette.onStripSurface,
                 busy = censorshipBusy,
+                onClick = { censorshipSheetOpen = true },
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .semantics {
                         stateDescription = if (censorshipReported) "Отправлено на пересмотр" else "Не отправлено"
                     },
-                onClick = { censorshipSheetOpen = true },
             )
-            PlayerUtilityAction(
+            RhythmStripLabelSegment(
                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                label = "Очередь",
-                tint = secondary,
-                modifier = Modifier.weight(1f),
+                label = queueLabel,
+                shape = midShape,
+                containerColor = palette.stripSurface,
+                contentColor = palette.onStripSurface,
+                tabularNums = true,
                 onClick = onQueue,
+                modifier = Modifier
+                    .weight(1.3f)
+                    .fillMaxHeight(),
             )
-            PlayerUtilityAction(
+            RhythmStripIconSegment(
                 icon = Icons.Rounded.MoreVert,
-                label = "Ещё",
-                tint = secondary,
+                contentDescription = "Ещё",
+                shape = outerEndShape,
+                containerColor = palette.stripSurface,
+                contentColor = palette.onStripSurface,
                 busy = loadingMenu,
-                modifier = Modifier.weight(1f),
                 onClick = {
-                    if (loadingMenu) return@PlayerUtilityAction
+                    if (loadingMenu) return@RhythmStripIconSegment
                     val id = track.remoteId
                     if (id == null) {
                         showPlayerMsg("Меню недоступно для локального файла")
-                        return@PlayerUtilityAction
+                        return@RhythmStripIconSegment
                     }
                     loadingMenu = true
                     scope.launch {
@@ -723,12 +793,13 @@ fun PlayerScreen(
                             }
                     }
                 },
+                modifier = Modifier.width(50.dp).fillMaxHeight(),
             )
         }
     }
 
     Box(Modifier.fillMaxSize()) {
-        PlayerBackground()
+        PlayerBackground(color = palette.background)
 
         BoxWithConstraints(
             modifier = Modifier
@@ -766,12 +837,12 @@ fun PlayerScreen(
                         PlayerHeader()
                         Spacer(Modifier.height(KwhaleSpacing.sm))
                         PlayerPrimaryControls()
-                        Spacer(Modifier.height(KwhaleSpacing.md))
+                        Spacer(Modifier.height(KwhaleSpacing.lg))
                         PlayerSecondaryActionsRow()
                     }
                 }
             } else {
-                val maxArtworkWidth = (boxMaxHeight * 0.46f)
+                val maxArtworkWidth = (boxMaxHeight * 0.45f)
                     .coerceAtLeast(180.dp)
                     .coerceAtMost((boxMaxWidth - KwhaleSpacing.gutter * 2).coerceAtLeast(180.dp))
                 val artworkHorizontalInset = ((boxMaxWidth - maxArtworkWidth) / 2f)
@@ -784,7 +855,8 @@ fun PlayerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = boxMaxHeight),
+                            .heightIn(min = boxMaxHeight)
+                            .padding(bottom = KwhaleSpacing.xs),
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -814,7 +886,7 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = KwhaleSpacing.gutter)
-                                .padding(top = KwhaleSpacing.md),
+                                .padding(top = KwhaleSpacing.lg),
                         ) {
                             PlayerSecondaryActionsRow()
                         }
@@ -823,12 +895,11 @@ fun PlayerScreen(
             }
         }
 
-        SnackbarHost(
+        KwhaleSnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = KwhaleSpacing.md, vertical = KwhaleSpacing.sm),
+                .navigationBarsPadding(),
         )
 
         if (artistPickerOpen && clickableArtists.size > 1) {
@@ -887,42 +958,82 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun PlayerUtilityAction(
+private fun RhythmStripIconSegment(
     icon: ImageVector,
-    label: String,
-    tint: Color,
+    contentDescription: String,
+    shape: RoundedCornerShape,
+    containerColor: Color,
+    contentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     busy: Boolean = false,
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = !busy, onClick = onClick)
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Surface(
+        onClick = onClick,
+        enabled = !busy,
+        shape = shape,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier,
     ) {
-        if (busy) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(22.dp),
-                strokeWidth = 2.dp,
-                color = tint,
-            )
-        } else {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tint,
-                modifier = Modifier.size(22.dp),
+        Box(contentAlignment = Alignment.Center) {
+            if (busy) {
+                KwhaleLoadingIndicator(size = 18.dp, color = contentColor)
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RhythmStripLabelSegment(
+    icon: ImageVector,
+    label: String,
+    shape: RoundedCornerShape,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tabularNums: Boolean = false,
+    busy: Boolean = false,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = !busy,
+        shape = shape,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (busy) {
+                KwhaleLoadingIndicator(size = 16.dp, color = contentColor)
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = if (tabularNums) "tnum" else null,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }

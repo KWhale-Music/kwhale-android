@@ -23,7 +23,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import org.dueattendant149.kwhale.ui.components.KwhaleMediumTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,19 +72,16 @@ fun ArtistAllScreen(
     onTrackMenu: (ApiTrack) -> Unit,
 ) {
     var tab by remember { mutableStateOf(initialTab) }
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = if (tab == 0) "Все треки" else "Все альбомы",
-                    style = MaterialTheme.typography.titleLargeEmphasized,
-                )
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
-                }
-            },
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+    ) {
+        KwhaleMediumTopAppBar(
+            title = if (tab == 0) "Все треки" else "Все альбомы",
+            onBack = onBack,
+            scrollBehavior = scrollBehavior,
         )
         ExpressiveConnectedGroup(
             options = remember {

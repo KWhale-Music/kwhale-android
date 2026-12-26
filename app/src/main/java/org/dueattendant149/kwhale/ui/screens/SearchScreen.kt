@@ -33,7 +33,8 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material.icons.rounded.PlayArrow
+import org.dueattendant149.kwhale.ui.components.KwhaleLinearProgress
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -314,16 +315,13 @@ fun SearchScreen(
                 }
             }
             if (refiningSlowResults) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(2.dp),
+                KwhaleLinearProgress(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             } else if (refineError != null && results != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.medium,
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -680,17 +678,17 @@ private fun TopResult(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CoverArt(
                 imageUrl = cover,
                 modifier = Modifier.size(64.dp),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
                 iconSize = 24,
             )
             Spacer(Modifier.width(12.dp))
@@ -710,7 +708,7 @@ private fun TopResult(
                     overflow = TextOverflow.Ellipsis,
                     modifier = if (onArtistClick != null) {
                         Modifier
-                            .clip(MaterialTheme.shapes.extraSmall)
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = LocalIndication.current,
@@ -719,6 +717,21 @@ private fun TopResult(
                             )
                     } else Modifier,
                 )
+            }
+            Spacer(Modifier.width(10.dp))
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
         }
     }

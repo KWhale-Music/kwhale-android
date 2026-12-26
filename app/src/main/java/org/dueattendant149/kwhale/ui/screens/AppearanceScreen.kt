@@ -43,7 +43,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import org.dueattendant149.kwhale.ui.components.KwhaleMediumTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,19 +102,16 @@ fun AppearanceScreen(
         ThemeMode.AMOLED to "AMOLED",
     )
 
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = "Оформление",
-                    style = MaterialTheme.typography.titleLargeEmphasized,
-                )
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
-                }
-            },
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+    ) {
+        KwhaleMediumTopAppBar(
+            title = "Оформление",
+            onBack = onBack,
+            scrollBehavior = scrollBehavior,
         )
 
         LazyColumn(
@@ -283,18 +282,18 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Round accent swatch with animated ring. */
+/** Round accent swatch with animated tonal ring. */
 @Composable
 private fun AccentSwatch(accent: KwhaleAccent, selected: Boolean, onClick: () -> Unit) {
-    val ringWidth by animateDpAsState(
-        targetValue = if (selected) 3.dp else 0.dp,
-        animationSpec = spring(),
-        label = "swatchRing",
-    )
-    val size by animateDpAsState(
+    val outerSize by animateDpAsState(
         targetValue = if (selected) 52.dp else 46.dp,
         animationSpec = spring(),
         label = "swatchSize",
+    )
+    val ringColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        animationSpec = spring(),
+        label = "swatchRingColor",
     )
 
     Box(
@@ -311,18 +310,9 @@ private fun AccentSwatch(accent: KwhaleAccent, selected: Boolean, onClick: () ->
     ) {
         Box(
             modifier = Modifier
-                .size(size)
+                .size(outerSize)
                 .clip(CircleShape)
-                .then(
-                    if (ringWidth > 0.dp) {
-                        Modifier.border(
-                            BorderStroke(ringWidth, MaterialTheme.colorScheme.onSurface),
-                            CircleShape,
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
+                .background(ringColor)
                 .padding(5.dp)
                 .clip(CircleShape)
                 .background(accent.color),
@@ -354,8 +344,7 @@ private fun AppearancePreview(
         val scheme = MaterialTheme.colorScheme
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = scheme.surfaceContainer,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+            color = scheme.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(KwhaleSpacing.md)) {
@@ -363,7 +352,7 @@ private fun AppearancePreview(
                     Box(
                         modifier = Modifier
                             .size(64.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(
                                 Brush.linearGradient(
                                     listOf(scheme.primary, scheme.primary.mix(Color.Black, 0.45f)),
@@ -394,14 +383,14 @@ private fun AppearancePreview(
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(4.dp)
+                                .height(6.dp)
                                 .clip(CircleShape)
-                                .background(scheme.surfaceVariant),
+                                .background(scheme.surfaceContainerHighest),
                         ) {
                             Box(
                                 Modifier
                                     .fillMaxWidth(0.42f)
-                                    .height(4.dp)
+                                    .height(6.dp)
                                     .clip(CircleShape)
                                     .background(scheme.primary),
                             )
@@ -411,7 +400,7 @@ private fun AppearancePreview(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(scheme.primary),
                         contentAlignment = Alignment.Center,
                     ) {

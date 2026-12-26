@@ -42,23 +42,29 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Reorder
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceOption
+import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceSheet
+import org.dueattendant149.kwhale.ui.components.ExpressiveConfirmDialog
+import org.dueattendant149.kwhale.ui.components.ExpressiveInputDialog
+import org.dueattendant149.kwhale.ui.components.KwhaleLinearProgress
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -526,74 +532,8 @@ fun CollectionScreen(
                             }
                         }
                         if (kind == "playlist" && canEdit && !loading && error == null) {
-                            Box {
-                                IconButton(onClick = { showMenu = true }) {
-                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Действия с плейлистом")
-                                }
-                                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Изменить обложку") },
-                                        onClick = {
-                                            showMenu = false
-                                            coverPicker.launch(
-                                                PickVisualMediaRequest(
-                                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                                ),
-                                            )
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Удалить обложку") },
-                                        onClick = {
-                                            showMenu = false
-                                            scope.launch {
-                                                org.dueattendant149.kwhale.util.suspendRunCatching { app.api.deletePlaylistCover(collectionId) }
-                                                    .onSuccess {
-                                                        cover = null
-                                                        app.cache.invalidateCollection(kind, collectionId)
-                                                        app.cache.invalidateCollections()
-                                                        snackbarHost?.showSnackbar("Обложка удалена")
-                                                        reload++
-                                                    }
-                                                    .onFailure {
-                                                        snackbarHost?.showSnackbar("Не удалось удалить обложку")
-                                                    }
-                                            }
-                                        },
-                                    )
-                                    if (tracks.isNotEmpty()) {
-                                        DropdownMenuItem(
-                                            text = { Text("Порядок и состав") },
-                                            onClick = {
-                                                showMenu = false
-                                                draftTracks = tracks
-                                                editingTracks = true
-                                            },
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text("Переименовать") },
-                                        onClick = {
-                                            showMenu = false
-                                            renameText = title
-                                            renameError = null
-                                            showRename = true
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "Удалить плейлист",
-                                                color = MaterialTheme.colorScheme.error,
-                                            )
-                                        },
-                                        onClick = {
-                                            showMenu = false
-                                            deleteError = null
-                                            showDelete = true
-                                        },
-                                    )
-                                }
+                            IconButton(onClick = { showMenu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "Действия с плейлистом")
                             }
                         }
                     }
@@ -623,6 +563,7 @@ fun CollectionScreen(
                             canMoveUp = index > 0 && !savingOrder,
                             canMoveDown = index < draftTracks.lastIndex && !savingOrder,
                             removing = removingTrackId == track.id,
+                            shape = groupedItemShape(index, draftTracks.size),
                             onMoveUp = {
                                 val next = draftTracks.toMutableList()
                                 next[index] = next[index - 1].also { next[index - 1] = next[index] }
@@ -831,9 +772,8 @@ fun CollectionScreen(
                                 )
                                 if (offlineActiveCount > 0) {
                                     val progress = offlineDownloadedCount.toFloat() / tracks.size.coerceAtLeast(1)
-                                    LinearProgressIndicator(
+                                    KwhaleLinearProgress(
                                         progress = { progress.coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
                             }
@@ -1074,141 +1014,121 @@ fun CollectionScreen(
         )
     }
 
-    if (showRename) {
-        AlertDialog(
-            onDismissRequest = { if (!renameBusy) showRename = false },
-            shape = ExpressiveDialogShape,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Переименовать плейлист", style = MaterialTheme.typography.headlineSmallEmphasized) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExpressiveTonalTextField(
-                        value = renameText,
-                        onValueChange = {
-                            renameText = it
-                            renameError = null
-                        },
-                        singleLine = true,
-                        enabled = !renameBusy,
-                        isError = renameError != null,
-                        label = "Название",
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    if (showMenu) {
+        val options = buildList {
+            add(ExpressiveChoiceOption("cover_edit", "Изменить обложку", icon = Icons.Rounded.Image))
+            add(ExpressiveChoiceOption("cover_delete", "Удалить обложку", icon = Icons.Rounded.DeleteOutline))
+            if (tracks.isNotEmpty()) {
+                add(ExpressiveChoiceOption("reorder", "Порядок и состав", icon = Icons.Rounded.Reorder))
+            }
+            add(ExpressiveChoiceOption("rename", "Переименовать", icon = Icons.Rounded.Edit))
+            add(ExpressiveChoiceOption("delete", "Удалить плейлист", icon = Icons.Rounded.Delete))
+        }
+        ExpressiveChoiceSheet(
+            title = "Действия с плейлистом",
+            options = options,
+            onSelect = { key ->
+                showMenu = false
+                when (key) {
+                    "cover_edit" -> coverPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                     )
-                    renameError?.let { msg ->
-                        Text(
-                            text = msg,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    shape = CircleShape,
-                    enabled = !renameBusy && renameText.trim().isNotEmpty(),
-                    onClick = {
-                        val trimmed = renameText.trim()
-                        if (trimmed.isEmpty()) return@Button
-                        renameBusy = true
-                        renameError = null
-                        scope.launch {
-                            org.dueattendant149.kwhale.util.suspendRunCatching {
-                                app.api.updatePlaylist(collectionId, PlaylistUpdate(title = trimmed))
-                            }.onSuccess {
-                                title = trimmed
-                                showRename = false
+                    "cover_delete" -> scope.launch {
+                        org.dueattendant149.kwhale.util.suspendRunCatching { app.api.deletePlaylistCover(collectionId) }
+                            .onSuccess {
+                                cover = null
                                 app.cache.invalidateCollection(kind, collectionId)
                                 app.cache.invalidateCollections()
+                                snackbarHost?.showSnackbar("Обложка удалена")
                                 reload++
-                            }.onFailure { err ->
-                                renameError = readableNetworkError(err, "Не удалось переименовать плейлист")
                             }
-                            renameBusy = false
-                        }
-                    },
-                ) {
-                    if (renameBusy) {
-                        CircularProgressIndicator(
-                            Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Text("Сохранить")
+                            .onFailure {
+                                snackbarHost?.showSnackbar("Не удалось удалить обложку")
+                            }
+                    }
+                    "reorder" -> {
+                        draftTracks = tracks
+                        editingTracks = true
+                    }
+                    "rename" -> {
+                        renameText = title
+                        renameError = null
+                        showRename = true
+                    }
+                    "delete" -> {
+                        deleteError = null
+                        showDelete = true
                     }
                 }
             },
-            dismissButton = {
-                TextButton(
-                    enabled = !renameBusy,
-                    onClick = { showRename = false },
-                ) { Text("Отмена") }
+            onDismiss = { showMenu = false },
+        )
+    }
+
+    if (showRename) {
+        ExpressiveInputDialog(
+            title = "Переименовать плейлист",
+            icon = Icons.Rounded.Edit,
+            value = renameText,
+            onValueChange = {
+                renameText = it
+                renameError = null
             },
+            label = "Название",
+            confirmLabel = "Сохранить",
+            error = renameError,
+            busy = renameBusy,
+            confirmEnabled = !renameBusy && renameText.trim().isNotEmpty(),
+            onConfirm = {
+                val trimmed = renameText.trim()
+                if (trimmed.isEmpty()) return@ExpressiveInputDialog
+                renameBusy = true
+                renameError = null
+                scope.launch {
+                    org.dueattendant149.kwhale.util.suspendRunCatching {
+                        app.api.updatePlaylist(collectionId, PlaylistUpdate(title = trimmed))
+                    }.onSuccess {
+                        title = trimmed
+                        showRename = false
+                        app.cache.invalidateCollection(kind, collectionId)
+                        app.cache.invalidateCollections()
+                        reload++
+                    }.onFailure { err ->
+                        renameError = readableNetworkError(err, "Не удалось переименовать плейлист")
+                    }
+                    renameBusy = false
+                }
+            },
+            onDismiss = { showRename = false },
         )
     }
 
     if (showDelete) {
-        AlertDialog(
-            onDismissRequest = { if (!deleteBusy) showDelete = false },
-            shape = ExpressiveDialogShape,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Удалить плейлист?", style = MaterialTheme.typography.headlineSmallEmphasized) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Плейлист будет удалён безвозвратно.")
-                    deleteError?.let { msg ->
-                        Text(
-                            text = msg,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    shape = CircleShape,
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                    enabled = !deleteBusy,
-                    onClick = {
-                        deleteBusy = true
-                        deleteError = null
-                        scope.launch {
-                            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.deletePlaylist(collectionId) }
-                                .onSuccess {
-                                    showDelete = false
-                                    app.cache.invalidateCollection(kind, collectionId)
-                                    app.cache.invalidateCollections()
-                                    onBack()
-                                }
-                                .onFailure { err ->
-                                    deleteError = readableNetworkError(err, "Не удалось удалить плейлист")
-                                }
-                            deleteBusy = false
+        ExpressiveConfirmDialog(
+            icon = Icons.Rounded.Delete,
+            title = "Удалить плейлист?",
+            message = deleteError ?: "Плейлист будет удалён безвозвратно.",
+            confirmLabel = "Удалить",
+            destructive = true,
+            busy = deleteBusy,
+            onConfirm = {
+                deleteBusy = true
+                deleteError = null
+                scope.launch {
+                    org.dueattendant149.kwhale.util.suspendRunCatching { app.api.deletePlaylist(collectionId) }
+                        .onSuccess {
+                            showDelete = false
+                            app.cache.invalidateCollection(kind, collectionId)
+                            app.cache.invalidateCollections()
+                            onBack()
                         }
-                    },
-                ) {
-                    if (deleteBusy) {
-                        CircularProgressIndicator(
-                            Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onError,
-                        )
-                    } else {
-                        Text("Удалить")
-                    }
+                        .onFailure { err ->
+                            deleteError = readableNetworkError(err, "Не удалось удалить плейлист")
+                        }
+                    deleteBusy = false
                 }
             },
-            dismissButton = {
-                TextButton(
-                    enabled = !deleteBusy,
-                    onClick = { showDelete = false },
-                ) { Text("Отмена") }
-            },
+            onDismiss = { showDelete = false },
         )
     }
 }

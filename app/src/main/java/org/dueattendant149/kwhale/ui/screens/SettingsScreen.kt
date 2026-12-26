@@ -32,7 +32,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +59,7 @@ import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceOption
 import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceSheet
 import org.dueattendant149.kwhale.ui.components.ExpressiveConfirmDialog
 import org.dueattendant149.kwhale.ui.components.ExpressiveSectionTitle
+import org.dueattendant149.kwhale.ui.components.KwhaleMediumTopAppBar
 import org.dueattendant149.kwhale.ui.components.ExpressiveSettingsRow
 import org.dueattendant149.kwhale.ui.components.ExpressiveToggleRow
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
@@ -115,19 +117,16 @@ fun SettingsScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = "Настройки",
-                    style = MaterialTheme.typography.titleLargeEmphasized,
-                )
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
-                }
-            },
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+    ) {
+        KwhaleMediumTopAppBar(
+            title = "Настройки",
+            onBack = onBack,
+            scrollBehavior = scrollBehavior,
         )
         Column(
             modifier = Modifier

@@ -33,23 +33,15 @@ import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,11 +73,15 @@ import org.dueattendant149.kwhale.ui.components.AlbumCard
 import org.dueattendant149.kwhale.ui.components.CardCarouselSkeleton
 import org.dueattendant149.kwhale.ui.components.EmptyState
 import org.dueattendant149.kwhale.ui.components.ErrorState
+import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceOption
+import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceSheet
 import org.dueattendant149.kwhale.ui.components.ExpressiveConfirmDialog
 import org.dueattendant149.kwhale.ui.components.ExpressiveConnectedGroup
-import org.dueattendant149.kwhale.ui.components.ExpressiveDialogShape
+import org.dueattendant149.kwhale.ui.components.ExpressiveInputDialog
 import org.dueattendant149.kwhale.ui.components.ExpressiveSegment
 import org.dueattendant149.kwhale.ui.components.ExpressiveTonalTextField
+import org.dueattendant149.kwhale.ui.components.KwhaleLinearProgress
+import org.dueattendant149.kwhale.ui.components.KwhalePullToRefreshBox
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 import org.dueattendant149.kwhale.ui.components.readableNetworkError
 import org.dueattendant149.kwhale.ui.components.SectionHeader
@@ -98,9 +94,8 @@ import org.dueattendant149.kwhale.ui.components.itemsIndexedUnique
 import org.dueattendant149.kwhale.ui.components.itemsUnique
 
 private val trackSortModes = listOf(
-    ExpressiveSegment("default", "Порядок"),
     ExpressiveSegment("added", "Новые"),
-    ExpressiveSegment("title", "Назв."),
+    ExpressiveSegment("title", "Название"),
     ExpressiveSegment("artist", "Артист"),
 )
 
@@ -126,7 +121,7 @@ fun LibraryScreen(
     val playerState by app.player.state.collectAsStateWithLifecycle()
     val currentRemoteId = playerState.current?.remoteId
 
-    var selectedSort by remember { mutableStateOf("default") }
+    var selectedSort by remember { mutableStateOf("added") }
     var trackQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
@@ -255,7 +250,7 @@ fun LibraryScreen(
         }
     }
 
-    PullToRefreshBox(
+    KwhalePullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = {
             if (!refreshing) {
@@ -312,44 +307,17 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    Box {
-                        Surface(
-                            onClick = { showAddMenu = true },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.size(38.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Add,
-                                    contentDescription = "Добавить в библиотеку",
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = showAddMenu,
-                            onDismissRequest = { showAddMenu = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Загрузить трек") },
-                                leadingIcon = { Icon(Icons.Rounded.Upload, contentDescription = null) },
-                                onClick = {
-                                    showAddMenu = false
-                                    uploadLauncher.launch(arrayOf("audio/*"))
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Создать плейлист") },
-                                leadingIcon = {
-                                    Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null)
-                                },
-                                onClick = {
-                                    showAddMenu = false
-                                    createError = null
-                                    newPlaylistTitle = ""
-                                    showCreatePlaylist = true
-                                },
+                    Surface(
+                        onClick = { showAddMenu = true },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = "Добавить в библиотеку",
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -417,7 +385,7 @@ fun LibraryScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        KwhaleLinearProgress()
                     }
                 }
             }
@@ -530,9 +498,8 @@ fun LibraryScreen(
                             )
                             if (offlineActiveCount > 0) {
                                 val progress = offlineDownloadedCount.toFloat() / allTracks.size.coerceAtLeast(1)
-                                LinearProgressIndicator(
+                                KwhaleLinearProgress(
                                     progress = { progress.coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }
@@ -606,7 +573,7 @@ fun LibraryScreen(
             }
         }
         if (libState.isSyncing && !refreshing) {
-            LinearProgressIndicator(
+            KwhaleLinearProgress(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter),
@@ -648,68 +615,70 @@ fun LibraryScreen(
         )
     }
 
-    if (showCreatePlaylist) {
-        AlertDialog(
-            onDismissRequest = { if (!creatingPlaylist) showCreatePlaylist = false },
-            shape = ExpressiveDialogShape,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Новый плейлист", style = MaterialTheme.typography.headlineSmallEmphasized) },
-            text = {
-                Column {
-                    ExpressiveTonalTextField(
-                        value = newPlaylistTitle,
-                        onValueChange = { newPlaylistTitle = it },
-                        label = "Название",
-                        singleLine = true,
-                        enabled = !creatingPlaylist,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    )
-                    createError?.let { msg ->
-                        Spacer(Modifier.height(8.dp))
-                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    shape = CircleShape,
-                    enabled = newPlaylistTitle.trim().isNotEmpty() && !creatingPlaylist,
-                    onClick = {
-                        val name = newPlaylistTitle.trim()
-                        if (name.isEmpty()) return@Button
-                        creatingPlaylist = true
+    if (showAddMenu) {
+        ExpressiveChoiceSheet(
+            title = "Добавить в библиотеку",
+            options = listOf(
+                ExpressiveChoiceOption(
+                    key = "upload",
+                    title = "Загрузить трек",
+                    icon = Icons.Rounded.Upload,
+                ),
+                ExpressiveChoiceOption(
+                    key = "playlist",
+                    title = "Создать плейлист",
+                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                ),
+            ),
+            onSelect = { key ->
+                showAddMenu = false
+                when (key) {
+                    "upload" -> uploadLauncher.launch(arrayOf("audio/*"))
+                    "playlist" -> {
                         createError = null
-                        scope.launch {
-                            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.createPlaylist(PlaylistCreate(title = name)) }
-                                .onSuccess { created ->
-                                    app.cache.invalidateCollections()
-                                    creatingPlaylist = false
-                                    showCreatePlaylist = false
-                                    onOpenCollection("playlist", created.id)
-                                }
-                                .onFailure { err ->
-                                    creatingPlaylist = false
-                                    createError = readableNetworkError(err, "Не удалось создать плейлист")
-                                }
-                        }
-                    },
-                ) {
-                    if (creatingPlaylist) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Text("Создать")
+                        newPlaylistTitle = ""
+                        showCreatePlaylist = true
                     }
                 }
             },
-            dismissButton = {
-                TextButton(enabled = !creatingPlaylist, onClick = { showCreatePlaylist = false }) {
-                    Text("Отмена")
+            onDismiss = { showAddMenu = false },
+        )
+    }
+
+    if (showCreatePlaylist) {
+        ExpressiveInputDialog(
+            title = "Новый плейлист",
+            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+            value = newPlaylistTitle,
+            onValueChange = {
+                newPlaylistTitle = it
+                if (createError != null) createError = null
+            },
+            label = "Название",
+            confirmLabel = "Создать",
+            error = createError,
+            busy = creatingPlaylist,
+            confirmEnabled = newPlaylistTitle.trim().isNotEmpty() && !creatingPlaylist,
+            onConfirm = {
+                val name = newPlaylistTitle.trim()
+                if (name.isEmpty()) return@ExpressiveInputDialog
+                creatingPlaylist = true
+                createError = null
+                scope.launch {
+                    org.dueattendant149.kwhale.util.suspendRunCatching { app.api.createPlaylist(PlaylistCreate(title = name)) }
+                        .onSuccess { created ->
+                            app.cache.invalidateCollections()
+                            creatingPlaylist = false
+                            showCreatePlaylist = false
+                            onOpenCollection("playlist", created.id)
+                        }
+                        .onFailure { err ->
+                            creatingPlaylist = false
+                            createError = readableNetworkError(err, "Не удалось создать плейлист")
+                        }
                 }
             },
+            onDismiss = { showCreatePlaylist = false },
         )
     }
 }

@@ -15,11 +15,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import org.dueattendant149.kwhale.ui.components.ExpressiveInputDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -206,72 +206,42 @@ internal fun AddToPlaylistSheet(
     }
 
     if (showCreate) {
-        AlertDialog(
-            onDismissRequest = { if (!saving) showCreate = false },
-            shape = ExpressiveDialogShape,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Новый плейлист", style = MaterialTheme.typography.headlineSmallEmphasized) },
-            text = {
-                Column {
-                    ExpressiveTonalTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        singleLine = true,
-                        enabled = !saving,
-                        label = "Название",
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    )
-                    actionError?.let { msg ->
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
+        ExpressiveInputDialog(
+            title = "Новый плейлист",
+            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+            value = newName,
+            onValueChange = {
+                newName = it
+                if (actionError != null) actionError = null
             },
-            confirmButton = {
-                Button(
-                    shape = CircleShape,
-                    enabled = !saving && newName.trim().isNotEmpty(),
-                    onClick = {
-                        val name = newName.trim()
-                        if (name.isNotEmpty()) {
-                            saving = true
-                            actionError = null
-                            scope.launch {
-                                suspendRunCatching {
-                                    val created = app.api.createPlaylist(PlaylistCreate(name))
-                                    app.api.addPlaylistTracks(created.id, listOf(track.id))
-                                    created.id
-                                }.onSuccess { createdId ->
-                                    app.events.playlistAdd(track.toUi(app.api), createdId, "track_menu")
-                                    saving = false
-                                    showCreate = false
-                                    onDone()
-                                }.onFailure {
-                                    saving = false
-                                    actionError = "Не удалось создать плейлист"
-                                }
-                            }
+            label = "Название",
+            confirmLabel = "Создать",
+            error = actionError,
+            busy = saving,
+            confirmEnabled = !saving && newName.trim().isNotEmpty(),
+            onConfirm = {
+                val name = newName.trim()
+                if (name.isNotEmpty()) {
+                    saving = true
+                    actionError = null
+                    scope.launch {
+                        suspendRunCatching {
+                            val created = app.api.createPlaylist(PlaylistCreate(name))
+                            app.api.addPlaylistTracks(created.id, listOf(track.id))
+                            created.id
+                        }.onSuccess { createdId ->
+                            app.events.playlistAdd(track.toUi(app.api), createdId, "track_menu")
+                            saving = false
+                            showCreate = false
+                            onDone()
+                        }.onFailure {
+                            saving = false
+                            actionError = "Не удалось создать плейлист"
                         }
-                    },
-                ) {
-                    if (saving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Text("Создать")
                     }
                 }
             },
-            dismissButton = {
-                TextButton(enabled = !saving, onClick = { showCreate = false }) { Text("Отмена") }
-            },
+            onDismiss = { showCreate = false },
         )
     }
 }

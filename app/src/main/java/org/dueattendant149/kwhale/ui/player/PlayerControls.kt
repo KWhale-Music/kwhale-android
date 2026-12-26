@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -37,9 +39,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,14 +54,58 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.design.rememberReducedMotionEnabled
 import org.dueattendant149.kwhale.player.PlaybackPosition
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Smooth 12-lobe Material 3 Expressive scalloped cookie shape that morphs cleanly
+ * to a perfect circle when [morphProgress] approaches 0f.
+ */
+@Immutable
+internal class CookieMorphShape(
+    private val morphProgress: Float,
+    private val lobes: Int = 12,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val minDim = minOf(size.width, size.height)
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val p = morphProgress.coerceIn(0f, 1f)
+        val amp = p * 0.088f * minDim
+        val baseR = 0.5f * minDim - amp
+        val steps = 144
+        val path = Path()
+        for (i in 0 until steps) {
+            val theta = (i.toDouble() / steps.toDouble()) * 2.0 * PI
+            val r = baseR + amp * cos(lobes * theta).toFloat()
+            val x = cx + r * cos(theta).toFloat()
+            val y = cy + r * sin(theta).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is CookieMorphShape && other.morphProgress == morphProgress && other.lobes == lobes
+
+    override fun hashCode(): Int = 31 * morphProgress.hashCode() + lobes
+}
 
 /**
  * Three-bar "playing" indicator.
@@ -119,11 +169,10 @@ internal fun EqualizerIndicator(
 }
 
 /**
- * Continuous Material 3 media scrubber rendered purely in the Draw phase (Canvas)
+ * Echo Music M3 straight continuous pill scrubber rendered purely in the Draw phase (Canvas)
  * so playback interpolation triggers 0 recompositions/sec.
  *
- * Geometry: seamless rounded track (4.dp resting, 5.dp dragging) with zero gap cutouts
- * and a sleek circular thumb (6.dp radius resting, 8.dp radius dragging).
+ * Zero wavy line, zero vertical tick cutout, zero detached thumb circle.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -131,9 +180,9 @@ internal fun PlayerSeekBar(
     trackId: Long,
     positionFlow: StateFlow<PlaybackPosition>,
     fallbackDurationMs: Long,
-    accent: Color,
-    content: Color,
-    secondary: Color,
+    activeColor: Color,
+    inactiveColor: Color,
+    timeColor: Color,
     onSeek: (Long) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -181,17 +230,10 @@ internal fun PlayerSeekBar(
         MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
     }
     val trackHeightState = animateDpAsState(
-        targetValue = if (isDragging) 5.dp else 4.dp,
+        targetValue = if (isDragging) 10.dp else 8.dp,
         animationSpec = spatialSpec,
         label = "trackHeight",
     )
-    val thumbRadiusState = animateDpAsState(
-        targetValue = if (isDragging) 8.dp else 6.dp,
-        animationSpec = spatialSpec,
-        label = "thumbRadius",
-    )
-    val surfaceColor = MaterialTheme.colorScheme.surface
-    val inactiveTrackColor = remember(content) { content.copy(alpha = 0.18f) }
 
     val displayedSec by remember(trackId, fallbackDurationMs) {
         derivedStateOf {
@@ -208,7 +250,7 @@ internal fun PlayerSeekBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(32.dp)
                 .semantics {
                     contentDescription = "Позиция воспроизведения"
                     progressBarRangeInfo = ProgressBarRangeInfo(
@@ -257,76 +299,59 @@ internal fun PlayerSeekBar(
                     )
                 },
         ) {
-            val cy = size.height / 2f
-            val stroke = trackHeightState.value.toPx()
-            val radius = thumbRadiusState.value.toPx()
-            val trackStart = radius
-            val trackEnd = (size.width - radius).coerceAtLeast(trackStart)
+            val h = trackHeightState.value.toPx()
+            val top = (size.height - h) / 2f
+            val r = h / 2f
+            val corner = CornerRadius(r, r)
             val fraction = (if (isDragging) dragFraction else sliderAnim.value).coerceIn(0f, 1f)
-            val thumbCx = trackStart + fraction * (trackEnd - trackStart)
 
-            // Full continuous inactive track.
-            drawLine(
-                color = inactiveTrackColor,
-                start = Offset(trackStart, cy),
-                end = Offset(trackEnd, cy),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
+            drawRoundRect(
+                color = inactiveColor,
+                topLeft = Offset(0f, top),
+                size = Size(size.width, h),
+                cornerRadius = corner,
             )
 
-            // Seamless active track up to thumb center (no gap cutout).
-            if (thumbCx > trackStart) {
-                drawLine(
-                    color = accent,
-                    start = Offset(trackStart, cy),
-                    end = Offset(thumbCx, cy),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
+            val fillWidth = (size.width * fraction).coerceIn(0f, size.width)
+            if (fillWidth > 0.5f) {
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(0f, top),
+                    size = Size(fillWidth.coerceAtLeast(h).coerceAtMost(size.width), h),
+                    cornerRadius = corner,
                 )
             }
-
-            if (isDragging) {
-                drawCircle(
-                    color = surfaceColor,
-                    radius = radius + 2.dp.toPx(),
-                    center = Offset(thumbCx, cy),
-                )
-            }
-            drawCircle(
-                color = accent,
-                radius = radius,
-                center = Offset(thumbCx, cy),
-            )
         }
+        Spacer(Modifier.height(2.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            val timeStyle = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+            val timeStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
             Text(
                 text = formatVkTime(displayedSec * 1000L),
                 style = timeStyle,
-                color = secondary,
+                color = timeColor,
             )
             Text(
                 text = formatVkTime(totalSec * 1000L),
                 style = timeStyle,
-                color = secondary,
+                color = timeColor,
             )
         }
     }
 }
 
 /**
- * Calm, unified full-screen Material 3 tonal surface for the player.
- * Eliminates dark blurred artwork stains bleeding beneath header and controls.
+ * PixelPlayer-style uniform tonal surface harmonized with the active cover art.
+ * Zero blurred backdrop bleed and zero cover drop shadow.
  */
 @Composable
-internal fun PlayerBackground() {
+internal fun PlayerBackground(color: Color) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+            .background(color),
     )
 }
 

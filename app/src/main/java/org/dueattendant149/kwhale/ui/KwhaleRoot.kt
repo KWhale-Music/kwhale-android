@@ -84,8 +84,8 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import org.dueattendant149.kwhale.ui.components.KwhaleSnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -389,7 +389,7 @@ fun KwhaleRoot(
                 Scaffold(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = {
-                        SnackbarHost(
+                        KwhaleSnackbarHost(
                             hostState = snackbarHostState,
                             modifier = Modifier.padding(bottom = miniBottomPadding),
                         )
@@ -519,6 +519,7 @@ fun KwhaleRoot(
                     onOpenProfile = { navController.navigateTop("profile") },
                     onOpenCollection = { kind, id -> navController.navigate("collection/$kind/$id") },
                     onDownloads = { navController.navigate("downloads") },
+                    onHistory = { navController.navigate("history") },
                 )
             }
             composable("search") {

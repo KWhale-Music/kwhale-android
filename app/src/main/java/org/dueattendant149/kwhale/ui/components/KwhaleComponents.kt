@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,17 +43,24 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,6 +76,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -402,7 +411,7 @@ fun TrackRowSkeleton(modifier: Modifier = Modifier, withNumber: Boolean = false)
             ShimmerBox(Modifier.width(26.dp).height(12.dp), MaterialTheme.shapes.extraSmall)
             Spacer(Modifier.width(KwhaleSpacing.xs))
         }
-        ShimmerBox(Modifier.size(KwhaleSpacing.cover), RoundedCornerShape(10.dp))
+        ShimmerBox(Modifier.size(KwhaleSpacing.cover), RoundedCornerShape(12.dp))
         Spacer(Modifier.width(KwhaleSpacing.sm))
         Column(Modifier.weight(1f)) {
             ShimmerBox(Modifier.fillMaxWidth(0.62f).height(14.dp), MaterialTheme.shapes.extraSmall)
@@ -421,7 +430,7 @@ fun CardCarouselSkeleton(modifier: Modifier = Modifier, cardWidth: Int = 140, co
     ) {
         repeat(count) {
             Column(Modifier.width(cardWidth.dp)) {
-                ShimmerBox(Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(10.dp))
+                ShimmerBox(Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(16.dp))
                 Spacer(Modifier.height(KwhaleSpacing.xs))
                 ShimmerBox(Modifier.fillMaxWidth(0.8f).height(12.dp), MaterialTheme.shapes.extraSmall)
                 Spacer(Modifier.height(5.dp))
@@ -431,6 +440,70 @@ fun CardCarouselSkeleton(modifier: Modifier = Modifier, cardWidth: Int = 140, co
     }
 }
 
+/**
+ * Pull-to-refresh wrapper using Material 3 Expressive [PullToRefreshDefaults.LoadingIndicator].
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun KwhalePullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        state = state,
+        modifier = modifier,
+        indicator = {
+            PullToRefreshDefaults.LoadingIndicator(
+                state = state,
+                isRefreshing = isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
+        content = content,
+    )
+}
+
+/**
+ * Straight thick rounded-cap Material 3 Expressive linear progress bar (no wavy lines).
+ */
+@Composable
+fun KwhaleLinearProgress(
+    modifier: Modifier = Modifier,
+    progress: (() -> Float)? = null,
+    color: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+) {
+    if (progress != null) {
+        LinearProgressIndicator(
+            progress = { progress().coerceIn(0f, 1f) },
+            modifier = modifier
+                .fillMaxWidth()
+                .height(6.dp),
+            color = color,
+            trackColor = trackColor,
+            strokeCap = StrokeCap.Round,
+            drawStopIndicator = {},
+            gapSize = 0.dp,
+        )
+    } else {
+        LinearProgressIndicator(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(6.dp),
+            color = color,
+            trackColor = trackColor,
+            strokeCap = StrokeCap.Round,
+            gapSize = 0.dp,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SectionHeader(
     title: String,
@@ -447,7 +520,9 @@ fun SectionHeader(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineSmallEmphasized.copy(
+                letterSpacing = (-0.3).sp,
+            ),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
             maxLines = 1,
@@ -455,7 +530,11 @@ fun SectionHeader(
         )
         if (action != null && onAction != null) {
             TextButton(onClick = onAction) {
-                Text(action, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    action,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }
@@ -525,7 +604,7 @@ fun TrackRow(
                 CoverArt(
                     imageUrl = track.imageUrl(api, size = "sm"),
                     modifier = Modifier.size(KwhaleSpacing.cover),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     iconSize = 20,
                     decodeSizeDp = 72.dp,
                     seed = track.coverSeed(),
@@ -714,7 +793,7 @@ fun TrackTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(16.dp),
             iconSize = 28,
             seed = track.coverSeed(),
         )
@@ -949,7 +1028,7 @@ fun BannerCard(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onOpen),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
     ) {
         Box(
             modifier = Modifier
@@ -1065,15 +1144,15 @@ fun EmptyState(
         verticalArrangement = Arrangement.Center,
     ) {
         Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
         ) {
-            Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(88.dp), contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                    modifier = Modifier.size(42.dp),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(40.dp),
                 )
             }
         }
@@ -1081,6 +1160,7 @@ fun EmptyState(
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
@@ -1093,13 +1173,13 @@ fun EmptyState(
         )
         if (action != null && onAction != null) {
             Spacer(Modifier.height(KwhaleSpacing.lg))
-            androidx.compose.material3.Button(onClick = onAction) {
+            Button(shape = CircleShape, onClick = onAction) {
                 Text(action)
             }
         }
         if (secondaryAction != null && onSecondaryAction != null) {
             Spacer(Modifier.height(KwhaleSpacing.xs))
-            OutlinedButton(onClick = onSecondaryAction) {
+            FilledTonalButton(shape = CircleShape, onClick = onSecondaryAction) {
                 Text(secondaryAction)
             }
         }
@@ -1120,7 +1200,7 @@ fun ErrorState(
         action = "Повторить",
         onAction = onRetry,
         modifier = modifier,
-        icon = Icons.Rounded.MusicNote,
+        icon = Icons.Rounded.WifiOff,
         secondaryAction = secondaryAction,
         onSecondaryAction = onSecondaryAction,
     )

@@ -5,8 +5,12 @@
     <color name="widget_surface_bg">@color/glance_colorSurface</color>
     <color name="widget_on_surface">@color/glance_colorOnSurface</color>
     <color name="widget_on_surface_variant">@color/glance_colorOnSurfaceVariant</color>
-    <color name="widget_icon_bg">@color/glance_colorPrimaryContainer</color>
-    <color name="widget_icon_tint">@color/glance_colorOnPrimaryContainer</color>
+    <color name="widget_icon_bg">@color/glance_colorSecondaryContainer</color>
+    <color name="widget_icon_tint">@color/glance_colorOnSecondaryContainer</color>
+    <color name="widget_play_bg">@color/glance_colorPrimary</color>
+    <color name="widget_play_tint">@color/glance_colorOnPrimary</color>
+    <color name="widget_cover_bg">@color/glance_colorPrimaryContainer</color>
+    <color name="widget_cover_tint">@color/glance_colorOnPrimaryContainer</color>
     <color name="widget_error_bg">@color/glance_colorErrorContainer</color>
     <color name="widget_error_text">@color/glance_colorOnErrorContainer</color>
 </resources>
