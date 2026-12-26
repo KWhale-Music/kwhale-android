@@ -24,8 +24,8 @@ class TokenStoreTest {
     )
 
     private class FakeStorage(
-        var encrypted: String? = null,
-        var legacyPlain: String? = null,
+        var encryptedValue: String? = null,
+        var legacyPlainValue: String? = null,
     ) : SessionStorage {
         var encryptedReads = 0
         var encryptedWrites = 0
@@ -33,24 +33,24 @@ class TokenStoreTest {
 
         override fun getEncrypted(): String? {
             encryptedReads += 1
-            return encrypted
+            return encryptedValue
         }
 
         override fun putEncrypted(value: String) {
             encryptedWrites += 1
-            encrypted = value
+            encryptedValue = value
         }
 
         override fun removeEncrypted() {
-            encrypted = null
+            encryptedValue = null
         }
 
-        override fun hasLegacyPlain(): Boolean = legacyPlain != null
+        override fun hasLegacyPlain(): Boolean = legacyPlainValue != null
 
-        override fun getLegacyPlain(): String? = legacyPlain
+        override fun getLegacyPlain(): String? = legacyPlainValue
 
         override fun clearAndDeleteLegacy() {
-            legacyPlain = null
+            legacyPlainValue = null
             legacyDeleted = true
         }
     }
@@ -82,8 +82,8 @@ class TokenStoreTest {
         val store = EncryptedTokenStore(storage, cipher, json)
 
         store.save(sampleSession)
-        assertNotNull(storage.encrypted)
-        assertFalse(storage.encrypted!!.contains("access-token-123"))
+        assertNotNull(storage.encryptedValue)
+        assertFalse(storage.encryptedValue!!.contains("access-token-123"))
 
         val reloaded = EncryptedTokenStore(storage, cipher, json)
         assertEquals(sampleSession, reloaded.load())
@@ -97,32 +97,32 @@ class TokenStoreTest {
     @Test
     fun loadMigratesLegacyPlaintextOnceAndDeletesIt() {
         val legacyJson = json.encodeToString(Session.serializer(), sampleSession)
-        val storage = FakeStorage(encrypted = null, legacyPlain = legacyJson)
+        val storage = FakeStorage(encryptedValue = null, legacyPlainValue = legacyJson)
         val cipher = XorCipher()
         val store = EncryptedTokenStore(storage, cipher, json)
 
         val loaded = store.load()
         assertEquals(sampleSession, loaded)
-        assertNotNull(storage.encrypted)
-        assertNull(storage.legacyPlain)
+        assertNotNull(storage.encryptedValue)
+        assertNull(storage.legacyPlainValue)
         assertTrue(storage.legacyDeleted)
     }
 
     @Test
     fun corruptedCiphertextRecoversCleanlyAndResetsKey() {
         val raw = Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3, 4))
-        val storage = FakeStorage(encrypted = raw)
+        val storage = FakeStorage(encryptedValue = raw)
         val cipher = XorCipher().apply { corruptNextDecrypt = true }
         val store = EncryptedTokenStore(storage, cipher, json)
 
         assertNull(store.load())
-        assertNull(storage.encrypted)
+        assertNull(storage.encryptedValue)
         assertEquals(1, cipher.keyResetCount)
     }
 
     @Test
     fun clearRemovesEncryptedAndLegacyAndCache() {
-        val storage = FakeStorage(legacyPlain = "stale")
+        val storage = FakeStorage(legacyPlainValue = "stale")
         val cipher = XorCipher()
         val store = EncryptedTokenStore(storage, cipher, json)
 
@@ -130,8 +130,8 @@ class TokenStoreTest {
         store.clear()
 
         assertNull(store.load())
-        assertNull(storage.encrypted)
-        assertNull(storage.legacyPlain)
+        assertNull(storage.encryptedValue)
+        assertNull(storage.legacyPlainValue)
         assertTrue(storage.legacyDeleted)
     }
 }

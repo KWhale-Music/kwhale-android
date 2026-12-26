@@ -970,7 +970,7 @@ fun BlurredCoverBackground(
     val gradient = remember(seed, dark) { KwhaleCoverPalette.gradient(seed, dark) }
     Box(modifier.fillMaxSize()) {
         if (!imageUrl.isNullOrBlank()) {
-            val context = LocalContext.current
+            val context = androidx.compose.ui.platform.LocalContext.current
             val smallUrl = remember(imageUrl) {
                 if (imageUrl.contains("/images/") && imageUrl.contains("size=lg")) {
                     imageUrl.replace("size=lg", "size=sm")

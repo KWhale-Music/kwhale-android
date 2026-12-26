@@ -47,7 +47,7 @@ class AuthInterceptorTest {
                 .build()
         }
         val client = OkHttpClient.Builder()
-            .addInterceptor(AuthInterceptor(store) { null })
+            .addInterceptor(AuthInterceptor(store, refresh = { null }))
             .addInterceptor(mockUpstream)
             .build()
 

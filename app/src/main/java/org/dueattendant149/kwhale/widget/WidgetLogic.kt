@@ -227,22 +227,35 @@ fun widgetLayoutSpec(widthDp: Float, heightDp: Float): WidgetLayoutSpec {
         }
         else -> {
             val wide = w >= 280f
+            val narrow = w < 220f
             WidgetLayoutSpec(
                 tier = WidgetLayoutTier.ROOMY_STACKED,
                 showCover = true,
-                coverSizeDp = if (h >= 180f) 72 else 64,
-                coverCornerRadiusDp = 18,
+                coverSizeDp = when {
+                    narrow -> 56
+                    h >= 180f -> 72
+                    else -> 64
+                },
+                coverCornerRadiusDp = if (narrow) 16 else 18,
                 showArtist = true,
                 showPrevNext = true,
                 showNextUp = true,
-                playButtonSizeDp = 56,
-                transportButtonSizeDp = 48,
+                playButtonSizeDp = if (narrow) 52 else 56,
+                transportButtonSizeDp = if (narrow) 44 else 48,
                 titleFontSizeSp = if (wide) 17 else 15,
                 artistFontSizeSp = 13,
-                horizontalPaddingDp = if (wide) 16 else 12,
+                horizontalPaddingDp = when {
+                    wide -> 16
+                    narrow -> 8
+                    else -> 12
+                },
                 verticalPaddingDp = 10,
                 itemSpacingDp = 10,
-                buttonGapDp = if (wide) 18 else 14,
+                buttonGapDp = when {
+                    wide -> 18
+                    narrow -> 8
+                    else -> 14
+                },
             )
         }
     }
