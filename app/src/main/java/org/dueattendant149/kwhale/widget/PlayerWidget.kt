@@ -57,6 +57,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,25 +71,17 @@ private const val RECEIVER_SYNC_TIMEOUT_MS = 8_000L
 
 private val widgetArtCache = object : LruCache<String, Bitmap>(2) {}
 
-private val SIZE_COMPACT_ROW = DpSize(180.dp, 56.dp)
-private val SIZE_WIDE_ROW = DpSize(250.dp, 56.dp)
-private val SIZE_STANDARD = DpSize(250.dp, 104.dp)
-private val SIZE_EXPANDED = DpSize(250.dp, 168.dp)
-
 /**
  * Stateless home-screen player widget.
  *
- * `provideContent` reads only `currentState<Preferences>()` and renders `GlanceTheme`
- * (Material You dynamic palette). All state is produced externally by
- * [WidgetStatePublisher] from PlaybackService's ExoPlayer or a real MediaController
- * read, and all transport buttons dispatch custom SessionCommands to PlaybackService.
+ * Uses [SizeMode.Exact] so non-standard launcher grids (e.g. SquareHome 2 ~235x104dp)
+ * never down-bucket into a tiny 56dp row that strips cover and artist. Renders pure
+ * system Material You ([GlanceTheme.colors]) with strictly 3 controls: Prev / Play-Pause / Next.
  */
 class PlayerWidget : GlanceAppWidget(errorUiLayout = R.layout.widget_error) {
 
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
-    override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(SIZE_COMPACT_ROW, SIZE_WIDE_ROW, SIZE_STANDARD, SIZE_EXPANDED),
-    )
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent {
@@ -278,17 +271,76 @@ private fun TrackContent(
 
         Spacer(GlanceModifier.height(layout.itemSpacingDp.dp))
 
+        // Full-width balanced 3-button M3 Expressive dock (Prev / hero Play-Pause / Next).
+        val btnH = layout.playButtonSizeDp
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            PreviousButton(layout.transportButtonSizeDp, previousAction)
+            PillTransportButton(
+                iconRes = R.drawable.ic_previous,
+                contentDescription = "Предыдущий трек",
+                heightDp = btnH,
+                cornerRadiusDp = btnH / 2,
+                backgroundColor = GlanceTheme.colors.secondaryContainer,
+                contentColor = GlanceTheme.colors.onSecondaryContainer,
+                onClick = previousAction,
+                modifier = GlanceModifier.width((btnH + 12).dp),
+            )
             Spacer(GlanceModifier.width(layout.buttonGapDp.dp))
-            PlayPauseButton(layout.playButtonSizeDp, state.isPlaying, iconRes, iconDescription, toggleAction)
+            PillTransportButton(
+                iconRes = iconRes,
+                contentDescription = iconDescription,
+                heightDp = btnH,
+                cornerRadiusDp = if (state.isPlaying) 14 else btnH / 2,
+                backgroundColor = GlanceTheme.colors.primary,
+                contentColor = GlanceTheme.colors.onPrimary,
+                onClick = toggleAction,
+                modifier = GlanceModifier.defaultWeight(),
+                iconSizeDp = (btnH * 0.54f).toInt().coerceIn(20, 26),
+            )
             Spacer(GlanceModifier.width(layout.buttonGapDp.dp))
-            NextButton(layout.transportButtonSizeDp, nextAction)
+            PillTransportButton(
+                iconRes = R.drawable.ic_next,
+                contentDescription = "Следующий трек",
+                heightDp = btnH,
+                cornerRadiusDp = btnH / 2,
+                backgroundColor = GlanceTheme.colors.secondaryContainer,
+                contentColor = GlanceTheme.colors.onSecondaryContainer,
+                onClick = nextAction,
+                modifier = GlanceModifier.width((btnH + 12).dp),
+            )
         }
+    }
+}
+
+@Composable
+private fun PillTransportButton(
+    iconRes: Int,
+    contentDescription: String,
+    heightDp: Int,
+    cornerRadiusDp: Int,
+    backgroundColor: ColorProvider,
+    contentColor: ColorProvider,
+    onClick: Action,
+    modifier: GlanceModifier = GlanceModifier,
+    iconSizeDp: Int = 20,
+) {
+    Box(
+        modifier = modifier
+            .height(heightDp.dp)
+            .cornerRadius(cornerRadiusDp.dp)
+            .background(backgroundColor)
+            .clickable(onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            provider = ImageProvider(iconRes),
+            contentDescription = contentDescription,
+            colorFilter = ColorFilter.tint(contentColor),
+            modifier = GlanceModifier.size(iconSizeDp.dp),
+        )
     }
 }
 
@@ -304,13 +356,31 @@ private fun TrackTextColumn(
     modifier: GlanceModifier = GlanceModifier,
 ) {
     Column(modifier = modifier) {
+        if (!nextTitle.isNullOrBlank()) {
+            Box(
+                modifier = GlanceModifier
+                    .cornerRadius(10.dp)
+                    .background(GlanceTheme.colors.surfaceVariant)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = "Далее: $nextTitle",
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurfaceVariant,
+                        fontSize = 11.sp,
+                    ),
+                )
+            }
+            Spacer(GlanceModifier.height(4.dp))
+        }
         Text(
             text = title,
             maxLines = titleMaxLines,
             style = TextStyle(
                 color = GlanceTheme.colors.onSurface,
                 fontSize = titleFontSizeSp.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Bold,
             ),
         )
         if (showArtist) {
@@ -321,17 +391,6 @@ private fun TrackTextColumn(
                 style = TextStyle(
                     color = GlanceTheme.colors.onSurfaceVariant,
                     fontSize = artistFontSizeSp.sp,
-                ),
-            )
-        }
-        if (!nextTitle.isNullOrBlank()) {
-            Spacer(GlanceModifier.height(2.dp))
-            Text(
-                text = "Далее: $nextTitle",
-                maxLines = 1,
-                style = TextStyle(
-                    color = GlanceTheme.colors.onSurfaceVariant,
-                    fontSize = 11.sp,
                 ),
             )
         }
@@ -757,8 +816,11 @@ class PlayerWidgetReceiver : GlanceAppWidgetReceiver() {
         syncWithPlayerAsync(context, refreshController = false)
     }
 
+    // Do NOT call goAsync() here: GlanceAppWidgetReceiver.onUpdate()/onEnabled() already
+    // owns the BroadcastReceiver PendingResult, so a second goAsync() returns null and
+    // crashes with NullPointerException in PendingResult.finish().
     private fun syncWithPlayerAsync(context: Context, refreshController: Boolean) {
-        val pendingResult = goAsync()
+        if (!syncInFlight.compareAndSet(false, true)) return
         val appContext = context.applicationContext
         WidgetStatePublisher.widgetScope.launch {
             try {
@@ -784,8 +846,12 @@ class PlayerWidgetReceiver : GlanceAppWidgetReceiver() {
                     Log.w(WIDGET_TAG, "ensureInitialized fallback failed", inner)
                 }
             } finally {
-                pendingResult.finish()
+                syncInFlight.set(false)
             }
         }
+    }
+
+    companion object {
+        private val syncInFlight = AtomicBoolean(false)
     }
 }

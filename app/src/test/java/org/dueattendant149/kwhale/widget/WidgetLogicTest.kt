@@ -76,20 +76,29 @@ class WidgetLogicTest {
     }
 
     @Test
-    fun stackedLayoutStartsAt104dpAndShowsNextUpOnlyWhenRoomy() {
-        val row = widgetLayoutSpec(250f, 96f)
+    fun stackedLayoutStartsAt84dpAndMatchesSquareHomeTile() {
+        val row = widgetLayoutSpec(300f, 70f)
         assertEquals(WidgetLayoutTier.SINGLE_ROW, row.tier)
-        assertFalse(row.showNextUp)
+        assertTrue(row.showCover)
         assertTrue(row.showArtist)
+        assertTrue(row.showPrevNext)
+        assertFalse(row.showNextUp)
 
-        val stacked = widgetLayoutSpec(250f, 104f)
-        assertEquals(WidgetLayoutTier.COMPACT_STACKED, stacked.tier)
-        assertTrue(stacked.showPrevNext)
-        assertFalse(stacked.showNextUp)
+        val squareHome = widgetLayoutSpec(235f, 104f)
+        assertEquals(WidgetLayoutTier.COMPACT_STACKED, squareHome.tier)
+        assertTrue(squareHome.showCover)
+        assertTrue(squareHome.showArtist)
+        assertTrue(squareHome.showPrevNext)
+        assertFalse(squareHome.showNextUp)
+        assertTrue(squareHome.minRequiredWidthDp <= 235)
+        assertTrue(squareHome.minRequiredHeightDp <= 104)
 
-        val roomy = widgetLayoutSpec(280f, 168f)
+        val roomy = widgetLayoutSpec(300f, 176f)
         assertEquals(WidgetLayoutTier.ROOMY_STACKED, roomy.tier)
+        assertTrue(roomy.showCover)
         assertTrue(roomy.showPrevNext)
         assertTrue(roomy.showNextUp)
+        assertTrue(roomy.minRequiredWidthDp <= 300)
+        assertTrue(roomy.minRequiredHeightDp <= 176)
     }
 }

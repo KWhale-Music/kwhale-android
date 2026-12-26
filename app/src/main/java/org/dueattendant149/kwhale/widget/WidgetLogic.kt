@@ -176,53 +176,56 @@ data class WidgetLayoutSpec(
 
 /**
  * Guaranteed 3 transport controls (Prev / Play-Pause / Next) at every supported
- * launcher width (>= 180dp). Stacked layout kicks in at 104dp height so standard
- * 4x2 widgets always render the roomy two-row commercial card layout.
+ * launcher width (>= 180dp). Stacked two-row card kicks in at 84dp height so
+ * SquareHome 2 (~235x104dp) and standard 4x2 tiles ALWAYS render cover + title +
+ * artist + balanced 3-button transport bar without empty void.
  */
 fun widgetLayoutSpec(widthDp: Float, heightDp: Float): WidgetLayoutSpec {
     val w = widthDp.coerceAtLeast(1f)
     val h = heightDp.coerceAtLeast(1f)
 
     return when {
-        h < 104f -> {
-            val wide = w >= 248f
-            val compactButtons = !wide
+        h < 96f -> {
+            val showCover = w >= 228f
+            val wide = w >= 260f
+            val tallRow = h >= 64f
             WidgetLayoutSpec(
                 tier = WidgetLayoutTier.SINGLE_ROW,
-                showCover = wide,
-                coverSizeDp = 42,
+                showCover = showCover,
+                coverSizeDp = if (wide && tallRow) 46 else if (tallRow) 42 else 40,
                 coverCornerRadiusDp = 12,
-                showArtist = h >= 66f,
+                showArtist = h >= 58f,
                 showPrevNext = true,
                 showNextUp = false,
-                playButtonSizeDp = if (compactButtons) 40 else 44,
-                transportButtonSizeDp = if (compactButtons) 36 else 40,
+                playButtonSizeDp = if (wide && tallRow) 44 else 40,
+                transportButtonSizeDp = if (wide) 36 else 32,
                 titleFontSizeSp = if (wide) 14 else 13,
                 artistFontSizeSp = 11,
-                horizontalPaddingDp = if (wide) 8 else 6,
+                horizontalPaddingDp = if (wide) 10 else 8,
                 verticalPaddingDp = 6,
-                itemSpacingDp = if (wide) 6 else 4,
-                buttonGapDp = 2,
+                itemSpacingDp = if (wide) 8 else 6,
+                buttonGapDp = 4,
             )
         }
-        h < 156f -> {
-            val wide = w >= 240f
+        h < 148f -> {
+            val roomy = h >= 112f
+            val wide = w >= 250f
             WidgetLayoutSpec(
                 tier = WidgetLayoutTier.COMPACT_STACKED,
                 showCover = w >= 150f,
-                coverSizeDp = if (h >= 120f) 52 else 44,
-                coverCornerRadiusDp = 14,
+                coverSizeDp = if (roomy) 50 else 42,
+                coverCornerRadiusDp = 12,
                 showArtist = true,
                 showPrevNext = true,
                 showNextUp = false,
-                playButtonSizeDp = if (h >= 116f) 48 else 42,
-                transportButtonSizeDp = if (h >= 116f) 44 else 40,
+                playButtonSizeDp = if (roomy) 42 else 36,
+                transportButtonSizeDp = if (roomy) 42 else 36,
                 titleFontSizeSp = if (wide) 15 else 14,
                 artistFontSizeSp = 12,
-                horizontalPaddingDp = if (wide) 14 else 10,
+                horizontalPaddingDp = 12,
                 verticalPaddingDp = 6,
-                itemSpacingDp = 4,
-                buttonGapDp = if (wide) 16 else 10,
+                itemSpacingDp = if (roomy) 8 else 5,
+                buttonGapDp = 8,
             )
         }
         else -> {
@@ -233,38 +236,30 @@ fun widgetLayoutSpec(widthDp: Float, heightDp: Float): WidgetLayoutSpec {
                 showCover = true,
                 coverSizeDp = when {
                     narrow -> 56
-                    h >= 180f -> 72
-                    else -> 64
+                    h >= 176f -> 72
+                    else -> 60
                 },
-                coverCornerRadiusDp = if (narrow) 16 else 18,
+                coverCornerRadiusDp = 16,
                 showArtist = true,
                 showPrevNext = true,
                 showNextUp = true,
-                playButtonSizeDp = if (narrow) 52 else 56,
+                playButtonSizeDp = if (narrow) 44 else 48,
                 transportButtonSizeDp = if (narrow) 44 else 48,
                 titleFontSizeSp = if (wide) 17 else 15,
                 artistFontSizeSp = 13,
-                horizontalPaddingDp = when {
-                    wide -> 16
-                    narrow -> 8
-                    else -> 12
-                },
-                verticalPaddingDp = 10,
+                horizontalPaddingDp = if (narrow) 10 else 14,
+                verticalPaddingDp = if (h >= 176f) 12 else 10,
                 itemSpacingDp = 10,
-                buttonGapDp = when {
-                    wide -> 18
-                    narrow -> 8
-                    else -> 14
-                },
+                buttonGapDp = 8,
             )
         }
     }
 }
 
-fun emptyUsesCompactLayout(heightDp: Float): Boolean = heightDp < 104f
+fun emptyUsesCompactLayout(heightDp: Float): Boolean = heightDp < 124f
 
 fun emptyMinHeightDp(heightDp: Float): Int =
-    if (emptyUsesCompactLayout(heightDp)) 52 else 104
+    if (emptyUsesCompactLayout(heightDp)) 52 else 124
 
 fun errorBannerMaxLines(heightDp: Float): Int = if (heightDp >= 130f) 2 else 1
 
