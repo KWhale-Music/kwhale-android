@@ -2,13 +2,16 @@ package org.dueattendant149.kwhale.ui
 
 import android.net.Uri
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -18,7 +21,17 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,6 +55,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -52,6 +69,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -79,9 +97,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
 import org.dueattendant149.kwhale.player.PlaybackPosition
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,6 +143,7 @@ import org.dueattendant149.kwhale.ui.sheets.AddToPlaylistSheet
 import org.dueattendant149.kwhale.ui.components.AppUpdateDialog
 import org.dueattendant149.kwhale.ui.components.CoverArt
 import org.dueattendant149.kwhale.ui.components.ErrorState
+import org.dueattendant149.kwhale.ui.components.ExpressiveModalBottomSheet
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 import org.dueattendant149.kwhale.ui.components.artistLine
 import org.dueattendant149.kwhale.ui.components.imageUrl
@@ -147,8 +168,9 @@ import org.dueattendant149.kwhale.ui.sheets.SharedTrackSheet
 import org.dueattendant149.kwhale.ui.sheets.TrackMenuSheet
 
 private val tabRoutes = setOf("home", "search", "library", "profile")
+private val hideNavRoutes = setOf("settings", "appearance")
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KwhaleRoot(
     app: KwhaleApp,
@@ -180,8 +202,24 @@ fun KwhaleRoot(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
-    val showNav = route in tabRoutes
+    var activeTab by rememberSaveable { mutableStateOf("home") }
+    LaunchedEffect(route) {
+        if (route in tabRoutes) activeTab = route!!
+    }
+    // Keep bottom navigation visible on Artist, Album, Playlist, History, Downloads, and See-All.
+    val showNav = route != null && route !in hideNavRoutes
     val showMini = playerState.current != null
+
+    fun onSelectTab(target: String) {
+        if (route == target) return
+        if (activeTab == target) {
+            val popped = navController.popBackStack(target, inclusive = false)
+            if (!popped) navController.navigateTop(target)
+        } else {
+            activeTab = target
+            navController.navigateTop(target)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val playerSnackbarHostState = remember { SnackbarHostState() }
@@ -313,27 +351,27 @@ fun KwhaleRoot(
             ) {
                 Spacer(Modifier.statusBarsPadding().height(KwhaleSpacing.md))
                 NavigationRailItem(
-                    selected = route == "home",
-                    onClick = { navController.navigateTop("home") },
-                    icon = { Icon(Icons.Rounded.Home, null) },
+                    selected = activeTab == "home",
+                    onClick = { onSelectTab("home") },
+                    icon = { Icon(if (activeTab == "home") Icons.Rounded.Home else Icons.Outlined.Home, null) },
                     label = { Text("Главная") },
                 )
                 NavigationRailItem(
-                    selected = route == "search",
-                    onClick = { navController.navigateTop("search") },
-                    icon = { Icon(Icons.Rounded.Search, null) },
+                    selected = activeTab == "search",
+                    onClick = { onSelectTab("search") },
+                    icon = { Icon(if (activeTab == "search") Icons.Rounded.Search else Icons.Outlined.Search, null) },
                     label = { Text("Поиск") },
                 )
                 NavigationRailItem(
-                    selected = route == "library",
-                    onClick = { navController.navigateTop("library") },
-                    icon = { Icon(Icons.Rounded.LibraryMusic, null) },
+                    selected = activeTab == "library",
+                    onClick = { onSelectTab("library") },
+                    icon = { Icon(if (activeTab == "library") Icons.Rounded.LibraryMusic else Icons.Outlined.LibraryMusic, null) },
                     label = { Text("Библиотека") },
                 )
                 NavigationRailItem(
-                    selected = route == "profile",
-                    onClick = { navController.navigateTop("profile") },
-                    icon = { Icon(Icons.Rounded.Person, null) },
+                    selected = activeTab == "profile",
+                    onClick = { onSelectTab("profile") },
+                    icon = { Icon(if (activeTab == "profile") Icons.Rounded.Person else Icons.Outlined.Person, null) },
                     label = { Text("Профиль") },
                 )
             }
@@ -360,28 +398,28 @@ fun KwhaleRoot(
                         if (hasBottomBar) {
                             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                                 NavigationBarItem(
-                                    selected = route == "home",
-                                    onClick = { navController.navigateTop("home") },
-                                    icon = { Icon(Icons.Rounded.Home, null) },
-                                    label = { Text("Главная") },
+                                    selected = activeTab == "home",
+                                    onClick = { onSelectTab("home") },
+                                    icon = { Icon(if (activeTab == "home") Icons.Rounded.Home else Icons.Outlined.Home, null) },
+                                    label = { Text("Главная", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 )
                                 NavigationBarItem(
-                                    selected = route == "search",
-                                    onClick = { navController.navigateTop("search") },
-                                    icon = { Icon(Icons.Rounded.Search, null) },
-                                    label = { Text("Поиск") },
+                                    selected = activeTab == "search",
+                                    onClick = { onSelectTab("search") },
+                                    icon = { Icon(if (activeTab == "search") Icons.Rounded.Search else Icons.Outlined.Search, null) },
+                                    label = { Text("Поиск", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 )
                                 NavigationBarItem(
-                                    selected = route == "library",
-                                    onClick = { navController.navigateTop("library") },
-                                    icon = { Icon(Icons.Rounded.LibraryMusic, null) },
-                                    label = { Text("Библиотека") },
+                                    selected = activeTab == "library",
+                                    onClick = { onSelectTab("library") },
+                                    icon = { Icon(if (activeTab == "library") Icons.Rounded.LibraryMusic else Icons.Outlined.LibraryMusic, null) },
+                                    label = { Text("Библиотека", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 )
                                 NavigationBarItem(
-                                    selected = route == "profile",
-                                    onClick = { navController.navigateTop("profile") },
-                                    icon = { Icon(Icons.Rounded.Person, null) },
-                                    label = { Text("Профиль") },
+                                    selected = activeTab == "profile",
+                                    onClick = { onSelectTab("profile") },
+                                    icon = { Icon(if (activeTab == "profile") Icons.Rounded.Person else Icons.Outlined.Person, null) },
+                                    label = { Text("Профиль", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 )
                             }
                         }
@@ -394,18 +432,14 @@ fun KwhaleRoot(
                         entry?.destination?.route?.let { it in tabRoutes } == true
 
                     val calmEnter = fadeIn(
-                        tween(180, easing = KwhaleMotion.emphasizedDecelerate),
+                        tween(140, easing = KwhaleMotion.emphasizedDecelerate),
                     )
                     val quickExit = fadeOut(
-                        tween(100, easing = KwhaleMotion.emphasizedAccelerate),
+                        tween(90, easing = KwhaleMotion.emphasizedAccelerate),
                     )
-                    // Snappy, overlapping crossfade without an empty gap or zoom snap.
+                    // Snappy overlapping crossfade without blank gap.
                     val fadeThroughEnter = fadeIn(
-                        tween(
-                            160,
-                            delayMillis = 40,
-                            easing = KwhaleMotion.emphasizedDecelerate,
-                        ),
+                        tween(140, easing = KwhaleMotion.emphasizedDecelerate),
                     )
                     val pushEnter = if (reducedMotion) {
                         calmEnter
@@ -621,53 +655,132 @@ fun KwhaleRoot(
         }
     }
 
-    if (showPlayer && playerState.current != null) {
-        ModalBottomSheet(
-            onDismissRequest = { showPlayer = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            sheetMaxWidth = Dp.Unspecified,
-            // Opaque container: with Color.Transparent the artwork cross-fade
-            // composited at ~75% alpha and the screen underneath showed through
-            // («растворение», 2026-11-19 video).
-            containerColor = MaterialTheme.colorScheme.surface,
-            dragHandle = null,
-            contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-        ) {
-            PlayerScreen(
-                app = app,
-                state = playerState,
-                snackbarHostState = playerSnackbarHostState,
-                onClose = { showPlayer = false },
-                onOpenArtist = { id -> showPlayer = false; navController.navigate("collection/artist/$id") },
-                onOpenAlbum = { id -> showPlayer = false; navController.navigate("collection/album/$id") },
-                onLyrics = { showLyrics = true },
-                onQueue = { showQueue = true },
-                onMenu = { menuTrack = it },
-                onShare = { t ->
-                    shareTarget = ShareTarget(
-                        kind = ShareKind.TRACK,
-                        id = t.remoteId.orEmpty(),
-                        title = t.title,
-                        subtitle = t.artist,
-                        meta = t.album,
-                        coverUrl = t.coverUrl,
-                        fallbackText = buildString {
-                            append(t.artist).append(" — ").append(t.title)
-                            t.album?.let { append(" (").append(it).append(")") }
-                        },
-                        surface = "player",
-                        analyticsTrack = t,
-                    )
-                },
-            )
+    // Single-window gesture-draggable Full Player overlay (eliminates ModalBottomSheet Dialog jank).
+    val playerOpenTarget = showPlayer && playerState.current != null
+    val playerProgress = remember { Animatable(0f) }
+    var keepPlayerMounted by remember { mutableStateOf(false) }
+    val playerSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+
+    LaunchedEffect(playerOpenTarget, reducedMotion) {
+        if (playerOpenTarget) {
+            keepPlayerMounted = true
+            if (reducedMotion) {
+                playerProgress.snapTo(1f)
+            } else {
+                playerProgress.animateTo(1f, playerSpatialSpec)
+            }
+        } else if (keepPlayerMounted) {
+            if (reducedMotion) {
+                playerProgress.snapTo(0f)
+            } else {
+                playerProgress.animateTo(
+                    0f,
+                    tween(durationMillis = 200, easing = KwhaleMotion.emphasizedAccelerate),
+                )
+            }
+            keepPlayerMounted = false
+        }
+    }
+
+    BackHandler(enabled = playerOpenTarget) {
+        showPlayer = false
+    }
+
+    if (keepPlayerMounted && playerState.current != null) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val dragOffsetPx = remember { Animatable(0f) }
+            val snapBackSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+            val dismissConnection = remember(containerHeightPx, reducedMotion) {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (dragOffsetPx.value > 0f && available.y < 0f) {
+                            val consumedY = available.y.coerceAtLeast(-dragOffsetPx.value)
+                            scope.launch {
+                                dragOffsetPx.snapTo((dragOffsetPx.value + consumedY).coerceAtLeast(0f))
+                            }
+                            return Offset(0f, consumedY)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource,
+                    ): Offset {
+                        if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                            scope.launch {
+                                dragOffsetPx.snapTo((dragOffsetPx.value + available.y).coerceAtLeast(0f))
+                            }
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        val currentOffset = dragOffsetPx.value
+                        if (currentOffset > 0f) {
+                            val shouldDismiss = currentOffset > containerHeightPx * 0.16f || available.y > 900f
+                            if (shouldDismiss) {
+                                val progressLeft = (1f - currentOffset / containerHeightPx).coerceIn(0f, 1f)
+                                playerProgress.snapTo(progressLeft)
+                                dragOffsetPx.snapTo(0f)
+                                showPlayer = false
+                            } else if (reducedMotion) {
+                                dragOffsetPx.snapTo(0f)
+                            } else {
+                                dragOffsetPx.animateTo(0f, snapBackSpec)
+                            }
+                            return available
+                        }
+                        return Velocity.Zero
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val closedOffset = (1f - playerProgress.value) * size.height
+                        translationY = (closedOffset + dragOffsetPx.value).coerceAtLeast(0f)
+                    }
+                    .background(MaterialTheme.colorScheme.surface)
+                    .nestedScroll(dismissConnection),
+            ) {
+                PlayerScreen(
+                    app = app,
+                    state = playerState,
+                    snackbarHostState = playerSnackbarHostState,
+                    onClose = { showPlayer = false },
+                    onOpenArtist = { id -> showPlayer = false; navController.navigate("collection/artist/$id") },
+                    onOpenAlbum = { id -> showPlayer = false; navController.navigate("collection/album/$id") },
+                    onLyrics = { showLyrics = true },
+                    onQueue = { showQueue = true },
+                    onMenu = { menuTrack = it },
+                    onShare = { t ->
+                        shareTarget = ShareTarget(
+                            kind = ShareKind.TRACK,
+                            id = t.remoteId.orEmpty(),
+                            title = t.title,
+                            subtitle = t.artist,
+                            meta = t.album,
+                            coverUrl = t.coverUrl,
+                            fallbackText = buildString {
+                                append(t.artist).append(" — ").append(t.title)
+                                t.album?.let { append(" (").append(it).append(")") }
+                            },
+                            surface = "player",
+                            analyticsTrack = t,
+                        )
+                    },
+                )
+            }
         }
     }
 
     if (showQueue) {
-        ModalBottomSheet(
-            onDismissRequest = { showQueue = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { showQueue = false }) {
             QueueSheet(
                 app = app,
                 onDismiss = { showQueue = false },
@@ -677,10 +790,7 @@ fun KwhaleRoot(
 
     val lyricsTrack = playerState.current
     if (showLyrics && lyricsTrack != null) {
-        ModalBottomSheet(
-            onDismissRequest = { showLyrics = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { showLyrics = false }) {
             LyricsSheet(
                 app = app,
                 track = lyricsTrack,
@@ -691,10 +801,7 @@ fun KwhaleRoot(
     }
 
     menuTrack?.let { track ->
-        ModalBottomSheet(
-            onDismissRequest = { menuTrack = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { menuTrack = null }) {
             TrackMenuSheet(
                 app = app,
                 track = track,
@@ -743,10 +850,7 @@ fun KwhaleRoot(
     }
 
     addToPlaylistTrack?.let { track ->
-        ModalBottomSheet(
-            onDismissRequest = { addToPlaylistTrack = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { addToPlaylistTrack = null }) {
             AddToPlaylistSheet(
                 app = app,
                 track = track,
@@ -760,10 +864,7 @@ fun KwhaleRoot(
     }
 
     sharedTrack?.let { track ->
-        ModalBottomSheet(
-            onDismissRequest = { sharedTrack = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { sharedTrack = null }) {
             SharedTrackSheet(
                 app = app,
                 track = track,
@@ -797,10 +898,7 @@ fun KwhaleRoot(
     }
 
     shareTarget?.let { target ->
-        ModalBottomSheet(
-            onDismissRequest = { shareTarget = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { shareTarget = null }) {
             ShareSheet(
                 app = app,
                 target = target,

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +68,7 @@ import org.dueattendant149.kwhale.design.KwhaleTheme
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.design.ThemeMode
 import org.dueattendant149.kwhale.design.mix
+import org.dueattendant149.kwhale.ui.components.ExpressiveToggleRow
 
 /**
  * Appearance screen.
@@ -78,7 +80,7 @@ import org.dueattendant149.kwhale.design.mix
  *  - the selected mode chip used to be tinted with a fixed brown. It now follows
  *    the active theme's container colours, which is what the user is choosing.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceScreen(
     currentMode: ThemeMode,
@@ -100,7 +102,12 @@ fun AppearanceScreen(
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("Оформление") },
+            title = {
+                Text(
+                    text = "Оформление",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+            },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
@@ -148,36 +155,16 @@ fun AppearanceScreen(
             }
 
             item(contentType = "block") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = KwhaleSpacing.md)
-                        .clip(RoundedCornerShape(14.dp))
-                        .toggleable(
-                            value = dynamicColor,
-                            role = Role.Switch,
-                            onValueChange = {
-                                dynamicColor = it
-                                onChanged(selectedMode, selectedAccent, it)
-                            },
-                        )
-                        .padding(vertical = KwhaleSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Динамический цвет", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Цвета из системных обоев (Android 12+)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.width(KwhaleSpacing.sm))
-                    Switch(
-                        checked = dynamicColor,
-                        onCheckedChange = null,
-                    )
-                }
+                ExpressiveToggleRow(
+                    title = "Динамический цвет",
+                    subtitle = "Цвета из системных обоев (Android 12+)",
+                    checked = dynamicColor,
+                    onCheckedChange = {
+                        dynamicColor = it
+                        onChanged(selectedMode, selectedAccent, it)
+                    },
+                    modifier = Modifier.padding(top = KwhaleSpacing.md),
+                )
             }
 
             // ── live preview ─────────────────────────────────────────────────
@@ -271,7 +258,6 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
             ),
         shape = CircleShape,
         color = container,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier

@@ -87,11 +87,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
+import org.dueattendant149.kwhale.ui.player.EqualizerIndicator
+import org.dueattendant149.kwhale.ui.player.FastStackBlurTransformation
 import org.dueattendant149.kwhale.design.KwhaleCoverPalette
 import org.dueattendant149.kwhale.design.KwhaleMotion
 import org.dueattendant149.kwhale.design.KwhalePlural
@@ -232,6 +235,14 @@ fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
  *  2. no artwork        -> brand gradient + first letter of [seed];
  *  3. loading           -> plate only, so the grid never jumps.
  */
+/** M3 Expressive grouped card corner geometry (`20dp` outer, `4dp` inner). */
+fun groupedItemShape(index: Int, count: Int): RoundedCornerShape = when {
+    count <= 1 -> RoundedCornerShape(20.dp)
+    index <= 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+    index >= count - 1 -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+    else -> RoundedCornerShape(4.dp)
+}
+
 @Composable
 fun CoverArt(
     imageUrl: String?,
@@ -242,6 +253,7 @@ fun CoverArt(
     showInitial: Boolean = true,
     titleText: String? = null,
     contentDescription: String? = null,
+    decodeSizeDp: Dp? = null,
 ) {
     val dark = isDarkTheme()
     val onGradient = remember(seed, dark) { KwhaleCoverPalette.onGradient(seed, dark) }
@@ -267,46 +279,16 @@ fun CoverArt(
                 modifier = Modifier.matchParentSize(),
             )
             if (showInitial && !titleText.isNullOrBlank()) {
-                BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
-                    val density = LocalDensity.current
-                    val measurer = rememberTextMeasurer()
-                    val style = MaterialTheme.typography.titleMedium.copy(
-                        color = onGradient,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                    )
-                    val maxTextWidth = (maxWidth - 20.dp).coerceAtLeast(1.dp)
-                    val maxTextHeight = (maxHeight - 16.dp).coerceAtLeast(1.dp)
-                    val fontSize = remember(titleText, maxTextWidth, maxTextHeight) {
-                        var chosen = 9f
-                        for (size in listOf(24f, 20f, 17f, 15f, 13f, 11f, 9f)) {
-                            val measured = measurer.measure(
-                                AnnotatedString(titleText),
-                                style.copy(fontSize = size.sp),
-                                constraints = Constraints(
-                                    maxWidth = with(density) { maxTextWidth.roundToPx() },
-                                    maxHeight = with(density) { maxTextHeight.roundToPx() },
-                                ),
-                                maxLines = 4,
-                            )
-                            if (!measured.hasVisualOverflow) {
-                                chosen = size
-                                break
-                            }
-                        }
-                        chosen
-                    }
-                    Text(
-                        text = titleText,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                        color = onGradient,
-                        fontSize = fontSize.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = titleText,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    color = onGradient,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
@@ -314,6 +296,13 @@ fun CoverArt(
             FallbackCover()
         } else {
             val context = androidx.compose.ui.platform.LocalContext.current
+            val density = LocalDensity.current
+            val targetDp = decodeSizeDp ?: when {
+                iconSize <= 22 -> 72.dp
+                iconSize <= 32 -> 160.dp
+                else -> 360.dp
+            }
+            val decodePx = remember(targetDp, density) { with(density) { targetDp.roundToPx().coerceAtLeast(48) } }
             val effectiveUrl = remember(imageUrl, iconSize) {
                 if (iconSize <= 48 && imageUrl.contains("/images/") && imageUrl.contains("size=lg")) {
                     imageUrl.replace("size=lg", "size=sm")
@@ -328,9 +317,12 @@ fun CoverArt(
                     null
                 }
             }
-            val request = remember(effectiveUrl, smPlaceholderKey) {
+            val request = remember(effectiveUrl, smPlaceholderKey, decodePx) {
                 ImageRequest.Builder(context)
                     .data(effectiveUrl)
+                    .size(decodePx)
+                    .precision(Precision.INEXACT)
+                    .allowRgb565(true)
                     .apply {
                         if (smPlaceholderKey != null) {
                             placeholderMemoryCacheKey(smPlaceholderKey)
@@ -488,111 +480,160 @@ fun TrackRow(
     number: Int? = null,
     showCover: Boolean = true,
     isCurrent: Boolean = false,
+    isPlaying: Boolean = false,
+    showLikeButton: Boolean = true,
+    groupedShape: Shape? = null,
     onArtistClick: (() -> Unit)? = null,
 ) {
     val titleColor = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     val interaction = remember { MutableInteractionSource() }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onClick,
-            )
-            .semantics(mergeDescendants = true) {}
-            .padding(vertical = KwhaleSpacing.xxs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (number != null) {
-            Text(
-                text = number.toString(),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (isCurrent) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(26.dp),
-            )
-        }
-        if (showCover) {
-            CoverArt(
-                imageUrl = track.imageUrl(api, size = "sm"),
-                modifier = Modifier.size(KwhaleSpacing.cover),
-                shape = RoundedCornerShape(10.dp),
-                iconSize = 20,
-                seed = track.coverSeed(),
-            )
-            Spacer(Modifier.width(KwhaleSpacing.sm))
-        }
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+    val rowContent: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
                 )
-                if (track.explicit) {
-                    Spacer(Modifier.width(6.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shape = MaterialTheme.shapes.extraSmall,
-                    ) {
+                .semantics(mergeDescendants = true) {}
+                .padding(
+                    start = if (groupedShape != null) 12.dp else 0.dp,
+                    end = if (groupedShape != null) 4.dp else 0.dp,
+                    top = 8.dp,
+                    bottom = 8.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (number != null) {
+                Box(modifier = Modifier.width(28.dp), contentAlignment = Alignment.Center) {
+                    if (isCurrent && isPlaying) {
+                        EqualizerIndicator(color = MaterialTheme.colorScheme.primary, bars = 2)
+                    } else {
                         Text(
-                            text = "E",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = number.toString(),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = if (isCurrent) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            if (showCover) {
+                CoverArt(
+                    imageUrl = track.imageUrl(api, size = "sm"),
+                    modifier = Modifier.size(KwhaleSpacing.cover),
+                    shape = RoundedCornerShape(10.dp),
+                    iconSize = 20,
+                    decodeSizeDp = 72.dp,
+                    seed = track.coverSeed(),
+                )
+                Spacer(Modifier.width(KwhaleSpacing.sm))
+            }
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.sp,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                        ),
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (track.explicit) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shape = MaterialTheme.shapes.extraSmall,
+                        ) {
+                            Text(
+                                text = "E",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    .semantics { contentDescription = "Ненормативная лексика" },
+                            )
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = track.artistLine(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (onArtistClick != null) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (onArtistClick != null) {
+                            Modifier
+                                .weight(1f, fill = false)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = LocalIndication.current,
+                                    onClickLabel = "Открыть исполнителя",
+                                    onClick = onArtistClick,
+                                )
+                        } else {
+                            Modifier.weight(1f, fill = false)
+                        },
+                    )
+                    if (track.durationMs > 0) {
+                        Text(
+                            text = " · ${formatDuration(track.durationMs)}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                .semantics { contentDescription = "Ненормативная лексика" },
+                            maxLines = 1,
                         )
                     }
                 }
             }
-            // The artist line is its own tap target: tapping the artist under a
-            // song must open the ARTIST page, not play / open the single.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = track.artistLine(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (onArtistClick != null) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (onArtistClick != null) {
-                        Modifier
-                            .weight(1f, fill = false)
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = LocalIndication.current,
-                                onClickLabel = "Открыть исполнителя",
-                                onClick = onArtistClick,
-                            )
-                    } else {
-                        Modifier.weight(1f, fill = false)
-                    },
+            if (isCurrent && isPlaying && number == null) {
+                EqualizerIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 6.dp),
                 )
-                if (track.durationMs > 0) {
-                    Text(
-                        text = " · ${formatDuration(track.durationMs)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
+            }
+            if (showLikeButton) {
+                LikeIconButton(liked = liked, onClick = onToggleLike)
+            }
+            IconButton(onClick = onOverflow) {
+                Icon(
+                    imageVector = Icons.Outlined.MoreVert,
+                    contentDescription = "Ещё",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
-        LikeIconButton(liked = liked, onClick = onToggleLike)
-        IconButton(onClick = onOverflow) {
-            Icon(
-                imageVector = Icons.Outlined.MoreVert,
-                contentDescription = "Ещё",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    }
+
+    if (groupedShape != null) {
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 1.dp),
+            shape = groupedShape,
+            color = if (isCurrent) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        ) {
+            rowContent()
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium),
+        ) {
+            rowContent()
         }
     }
 }
@@ -650,7 +691,6 @@ fun TrackTile(
     val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .pressScale(interaction)
             .width(132.dp)
             .combinedClickable(
                 interactionSource = interaction,
@@ -749,7 +789,6 @@ fun AlbumCard(
     val sizeModifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(width.dp)
     Column(
         modifier = modifier
-            .pressScale(interaction)
             .then(sizeModifier)
             .clickable(
                 interactionSource = interaction,
@@ -761,8 +800,9 @@ fun AlbumCard(
             CoverArt(
                 imageUrl = coverUrl,
                 modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
                 iconSize = 28,
+                decodeSizeDp = 160.dp,
                 seed = seed.ifBlank { title },
                 titleText = coverTitle,
             )
@@ -825,7 +865,6 @@ fun PlaylistCard(
     val sizeModifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(width.dp)
     Column(
         modifier = modifier
-            .pressScale(interaction)
             .then(sizeModifier)
             .clickable(
                 interactionSource = interaction,
@@ -838,8 +877,9 @@ fun PlaylistCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(16.dp),
             iconSize = 28,
+            decodeSizeDp = 160.dp,
             seed = playlist.coverSeed(),
             titleText = playlist.title,
         )
@@ -871,7 +911,6 @@ fun ArtistCard(
     val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .pressScale(interaction)
             .width(size.dp)
             .clickable(
                 interactionSource = interaction,
@@ -981,7 +1020,9 @@ fun BlurredCoverBackground(
             val request = remember(smallUrl) {
                 ImageRequest.Builder(context)
                     .data(smallUrl)
-                    .size(128)
+                    .size(64)
+                    .precision(Precision.INEXACT)
+                    .transformations(FastStackBlurTransformation(radius = 6, passes = 2))
                     .crossfade(false)
                     .build()
             }
@@ -989,9 +1030,7 @@ fun BlurredCoverBackground(
                 model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(24.dp),
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(gradient)))
@@ -1199,7 +1238,6 @@ fun <T> ExpressiveConnectedGroup(
                 modifier = itemModifier
                     .minimumInteractiveComponentSize()
                     .height(height)
-                    .pressScale(interaction)
                     .clip(shape)
                     .semantics {
                         role = Role.RadioButton

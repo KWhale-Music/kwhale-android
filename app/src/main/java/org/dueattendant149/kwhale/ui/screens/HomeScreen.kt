@@ -20,28 +20,31 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,14 +75,19 @@ import org.dueattendant149.kwhale.network.model.Track as ApiTrack
 import org.dueattendant149.kwhale.ui.components.BannerCard
 import org.dueattendant149.kwhale.ui.components.CardCarouselSkeleton
 import org.dueattendant149.kwhale.ui.components.ErrorState
+import org.dueattendant149.kwhale.ui.components.ExpressiveTonalPill
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
+import org.dueattendant149.kwhale.ui.components.readableNetworkError
 import org.dueattendant149.kwhale.ui.components.SectionHeader
 import org.dueattendant149.kwhale.ui.components.ShimmerBox
 import org.dueattendant149.kwhale.ui.components.TrackRow
 import org.dueattendant149.kwhale.ui.components.TrackRowSkeleton
 import org.dueattendant149.kwhale.ui.components.TrackTile
+import org.dueattendant149.kwhale.ui.components.groupedItemShape
+import org.dueattendant149.kwhale.ui.components.itemsIndexedUnique
+import org.dueattendant149.kwhale.ui.components.itemsUnique
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
     app: KwhaleApp,
@@ -137,7 +145,7 @@ fun HomeScreen(
                 )
             }
         }.onFailure { err ->
-            val msg = err.message ?: "Ошибка сети"
+            val msg = readableNetworkError(err)
             error = msg
             if (home != null) {
                 snackbar?.showSnackbar("Не удалось обновить: $msg")
@@ -256,7 +264,7 @@ fun HomeScreen(
                         )
                     }
                 }
-                .onFailure { promptError = it.message ?: "Ошибка сети" }
+                .onFailure { promptError = readableNetworkError(it) }
             promptLoading = false
         }
     }
@@ -277,123 +285,150 @@ fun HomeScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
+                start = 16.dp,
+                end = 16.dp,
                 top = 12.dp,
                 bottom = 28.dp + miniPlayerBottom,
             ),
         ) {
-            item(contentType = "block") {
+            item(contentType = "header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 4.dp),
+                        .padding(bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Поиск")
-                    }
-                    IconButton(onClick = onOpenProfile) {
-                        Surface(
-                            modifier = Modifier.size(36.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Person,
-                                    contentDescription = "Профиль",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                    Text(
+                        text = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+                            in 5..11 -> "Доброе утро"
+                            in 12..16 -> "Добрый день"
+                            in 17..22 -> "Добрый вечер"
+                            else -> "Доброй ночи"
+                        },
+                        style = MaterialTheme.typography.headlineMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        onClick = onDownloads,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = "Загрузки",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                 }
             }
-            item(contentType = "text") {
-                Text(
-                    text = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
-                        in 5..11 -> "Доброе утро"
-                        in 12..16 -> "Добрый день"
-                        in 17..22 -> "Добрый вечер"
-                        else -> "Доброй ночи"
-                    },
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
-            }
 
-            // Kept expanded by user decision #2; polished visuals + Go keyboard action.
-            if (aiMixEnabled) item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ),
-                    shape = RoundedCornerShape(20.dp),
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Compact single-line AI mood pill so mixes and recent shelves sit above the fold.
+            if (aiMixEnabled) item(contentType = "ai_prompt") {
+                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = 14.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Icon(
                                 Icons.Rounded.AutoAwesome,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp),
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Собери плейлист под настроение",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = prompt,
-                            onValueChange = {
-                                prompt = it
-                                if (promptError != null) promptError = null
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("спокойный джаз на вечер, без рэпа") },
-                            trailingIcon = {
-                                if (prompt.isNotEmpty() && !promptLoading) {
-                                    IconButton(onClick = { prompt = ""; promptError = null }) {
-                                        Icon(Icons.Rounded.Clear, contentDescription = "Очистить")
+                            Spacer(Modifier.width(10.dp))
+                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                if (prompt.isEmpty()) {
+                                    Text(
+                                        text = "Плейлист под настроение…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = prompt,
+                                    onValueChange = {
+                                        prompt = it
+                                        if (promptError != null) promptError = null
+                                    },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                    keyboardActions = KeyboardActions(onGo = { submitPrompt() }),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (prompt.isNotEmpty() && !promptLoading) {
+                                IconButton(
+                                    onClick = { prompt = ""; promptError = null },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Clear,
+                                        contentDescription = "Очистить",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { submitPrompt() },
+                                enabled = prompt.isNotBlank() && !promptLoading,
+                                shape = CircleShape,
+                                color = if (prompt.isNotBlank() || promptLoading) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                                contentColor = if (prompt.isNotBlank() || promptLoading) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (promptLoading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "Собрать микс",
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                 }
-                            },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(onGo = { submitPrompt() }),
-                        )
-                        promptError?.let { message ->
-                            Text(
-                                text = message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Button(
-                            onClick = { submitPrompt() },
-                            enabled = prompt.isNotBlank() && !promptLoading,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            if (promptLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Text("Собрать")
                             }
                         }
+                    }
+                    promptError?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(start = 14.dp, top = 4.dp),
+                        )
                     }
                 }
             }
@@ -402,43 +437,73 @@ fun HomeScreen(
                 item(contentType = "header") { SectionHeader("Миксы для тебя") }
                 item(contentType = "carousel") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(heroMixes, key = { it.id }) { mix ->
+                        itemsIndexedUnique(heroMixes, key = { _, mix -> mix.id }) { idx, mix ->
                             val isLoading = loadingMixId == mix.id
+                            val container = if (idx % 2 == 0) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            }
+                            val onContainer = if (idx % 2 == 0) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            }
                             Card(
                                 modifier = Modifier
-                                    .width(260.dp)
-                                    .height(140.dp),
+                                    .width(228.dp)
+                                    .height(118.dp),
                                 onClick = { playMix(mix) },
                                 enabled = loadingMixId == null,
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                ),
+                                colors = CardDefaults.cardColors(containerColor = container),
                                 shape = RoundedCornerShape(20.dp),
                             ) {
-                                Box(Modifier.fillMaxSize().padding(16.dp)) {
-                                    Column(
-                                        modifier = Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.SpaceBetween,
-                                    ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize().padding(14.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column {
                                         Text(
                                             text = mix.title,
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            style = MaterialTheme.typography.titleMediumEmphasized,
+                                            color = onContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
                                             text = mix.subtitle ?: KwhalePlural.tracks(mix.trackCount),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = onContainer.copy(alpha = 0.8f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    if (isLoading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .size(20.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                if (isLoading) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp,
+                                                        color = MaterialTheme.colorScheme.onPrimary,
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        Icons.Rounded.PlayArrow,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -450,23 +515,23 @@ fun HomeScreen(
             if (moodMixes.isNotEmpty()) {
                 item(contentType = "header") { SectionHeader("Настроение") }
                 item(contentType = "carousel") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(moodMixes, key = { it.id }) { mix ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        itemsUnique(moodMixes, key = { it.id }) { mix ->
                             val isLoading = loadingMixId == mix.id
                             Card(
-                                modifier = Modifier.width(150.dp),
+                                modifier = Modifier.width(138.dp),
                                 onClick = { playMix(mix) },
                                 enabled = loadingMixId == null,
                                 colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                 ),
-                                shape = MaterialTheme.shapes.large,
+                                shape = RoundedCornerShape(16.dp),
                             ) {
-                                Column(Modifier.padding(14.dp)) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 11.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
                                             text = mix.title,
-                                            style = MaterialTheme.typography.titleMedium,
+                                            style = MaterialTheme.typography.titleSmallEmphasized,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
@@ -481,7 +546,7 @@ fun HomeScreen(
                                     }
                                     Text(
                                         text = KwhalePlural.tracks(mix.trackCount),
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
@@ -493,19 +558,14 @@ fun HomeScreen(
 
             if (moreMixes.isNotEmpty()) {
                 item(contentType = "carousel") {
+                    Spacer(Modifier.height(6.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(moreMixes, key = { it.id }) { mix ->
-                            FilterChip(
+                        itemsUnique(moreMixes, key = { it.id }) { mix ->
+                            ExpressiveTonalPill(
+                                label = mix.title,
                                 selected = loadingMixId == mix.id,
                                 enabled = loadingMixId == null,
                                 onClick = { playMix(mix) },
-                                label = {
-                                    Text(
-                                        text = mix.title,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
                             )
                         }
                     }
@@ -603,7 +663,7 @@ private fun TrackCarousel(
 ) {
     val tracks = section.items.mapNotNull { it.track }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+        itemsIndexedUnique(tracks, key = { _, track -> track.id }) { index, track ->
             TrackTile(
                 track = track,
                 api = app.api,
@@ -625,14 +685,13 @@ private fun LazyListScope.TrackItems(
     onMenu: (ApiTrack) -> Unit,
 ) {
     val tracks = section.items.mapNotNull { it.track }
-    // lazily emitted into the parent LazyColumn (a nested Column rendered the whole
-    // list eagerly, which is O(N) for large libraries)
-    itemsIndexed(tracks, key = { index, track -> "${track.id}-$index" }) { index, track ->
+    itemsIndexedUnique(tracks, key = { index, track -> "${track.id}-$index" }) { index, track ->
         TrackRow(
             track = track,
             api = app.api,
             liked = app.reactions.isLiked(track.id, track.isLiked, likedOverrides),
             isCurrent = track.id == currentRemoteId,
+            groupedShape = groupedItemShape(index, tracks.size),
             onClick = { onPlay(tracks, index) },
             onToggleLike = { onToggleLike(track) },
             onOverflow = { onMenu(track) },

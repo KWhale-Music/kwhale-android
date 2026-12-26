@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -11,8 +12,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,9 +48,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
@@ -65,30 +72,32 @@ internal fun MiniPlayerProgressBar(
         LinearProgressIndicator(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(2.dp),
+                .height(3.dp),
             color = MaterialTheme.colorScheme.primary,
-            trackColor = Color.Transparent,
+            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
         )
         return
     }
     val position by positionFlow.collectAsStateWithLifecycle()
-    // The player emits position at 4 Hz; animate between ticks so the
-    // hairline does not visibly jump. Isolated here so MiniPlayer does not recompose.
-    val animatedProgress by animateFloatAsState(
+    // Draw-phase read via progress lambda => 0 recompositions/sec during interpolation.
+    val animatedProgressState = animateFloatAsState(
         targetValue = position.progress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 240, easing = LinearEasing),
         label = "miniProgress",
     )
     LinearProgressIndicator(
-        progress = { animatedProgress },
+        progress = { animatedProgressState.value },
         modifier = Modifier
             .fillMaxWidth()
-            .height(2.dp),
+            .height(3.dp),
         color = MaterialTheme.colorScheme.primary,
-        trackColor = Color.Transparent,
+        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+        gapSize = 0.dp,
+        drawStopIndicator = {},
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MiniPlayer(
     visible: MutableTransitionState<Boolean>,
@@ -114,6 +123,16 @@ internal fun MiniPlayer(
         onSelectPage = onJumpTo,
     )
 
+    val playCorner by animateDpAsState(
+        targetValue = if (isPlaying) 12.dp else 20.dp,
+        animationSpec = if (reducedMotion) {
+            androidx.compose.animation.core.snap()
+        } else {
+            MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
+        },
+        label = "miniPlayCorner",
+    )
+
     AnimatedVisibility(
         visibleState = visible,
         enter = if (reducedMotion) {
@@ -125,46 +144,53 @@ internal fun MiniPlayer(
                     dampingRatio = Spring.DampingRatioNoBouncy,
                     stiffness = Spring.StiffnessMediumLow,
                 ),
-            ) + fadeIn(tween(180))
+            ) + fadeIn(tween(160))
         },
         exit = if (reducedMotion) {
             fadeOut()
         } else {
             slideOutVertically(
                 targetOffsetY = { it },
-                animationSpec = tween(180, easing = KwhaleMotion.emphasizedAccelerate),
-            ) + fadeOut(tween(140))
+                animationSpec = tween(160, easing = KwhaleMotion.emphasizedAccelerate),
+            ) + fadeOut(tween(120))
         },
     ) {
-        val pillShape = MaterialTheme.shapes.extraLarge
+        // Concentric M3 Expressive card: 20.dp outer, 8.dp padding => 12.dp cover radius.
+        val cardShape = RoundedCornerShape(20.dp)
         Surface(
             modifier = Modifier
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
-                .padding(horizontal = KwhaleSpacing.xs, vertical = KwhaleSpacing.xxs)
-                .clip(pillShape)
+                .padding(horizontal = KwhaleSpacing.sm, vertical = KwhaleSpacing.xxs)
+                .clip(cardShape)
+                .pointerInput(onOpen) {
+                    var totalDrag = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            totalDrag += dragAmount
+                            if (totalDrag < -36f) {
+                                totalDrag = 0f
+                                onOpen()
+                            }
+                        },
+                    )
+                }
                 .semantics {
                     contentDescription = "Открыть плеер: ${displayTrack.title}, ${displayTrack.artist}"
                 },
-            shape = pillShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            shape = cardShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-            ),
-            shadowElevation = 8.dp,
+            tonalElevation = 3.dp,
+            shadowElevation = 6.dp,
         ) {
             Column {
-                MiniPlayerProgressBar(
-                    positionFlow = positionFlow,
-                    isBuffering = isBuffering,
-                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(60.dp)
-                        .padding(end = KwhaleSpacing.xs),
+                        .padding(start = 8.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     HorizontalPager(
@@ -181,7 +207,7 @@ internal fun MiniPlayer(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clickable(onClickLabel = "Открыть плеер", onClick = onOpen)
-                                .padding(horizontal = KwhaleSpacing.xs)
+                                .padding(end = KwhaleSpacing.xs)
                                 .graphicsLayer {
                                     val dist = abs(
                                         (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction,
@@ -192,16 +218,17 @@ internal fun MiniPlayer(
                         ) {
                             CoverArt(
                                 imageUrl = pageTrack.coverUrl,
-                                modifier = Modifier.size(46.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(44.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 iconSize = 18,
+                                decodeSizeDp = 64.dp,
                                 seed = pageTrack.title,
                             )
                             Spacer(Modifier.width(KwhaleSpacing.sm))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     text = pageTrack.title,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -216,16 +243,38 @@ internal fun MiniPlayer(
                             }
                         }
                     }
-                    IconButton(onClick = onToggle) {
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(playCorner))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable(
+                                onClickLabel = if (isPlaying) "Пауза" else "Играть",
+                                onClick = onToggle,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (isPlaying) "Пауза" else "Играть",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
-                    IconButton(onClick = onNext) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий")
+                    IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Следующий",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
                 }
+                MiniPlayerProgressBar(
+                    positionFlow = positionFlow,
+                    isBuffering = isBuffering,
+                )
             }
         }
     }

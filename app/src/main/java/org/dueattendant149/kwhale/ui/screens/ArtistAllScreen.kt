@@ -8,20 +8,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -39,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.data.toUi
+import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.network.model.Album
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
@@ -51,10 +52,14 @@ import org.dueattendant149.kwhale.ui.components.ExpressiveSegment
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 import org.dueattendant149.kwhale.ui.components.TrackRow
 import org.dueattendant149.kwhale.ui.components.TrackRowSkeleton
+import org.dueattendant149.kwhale.ui.components.groupedItemShape
 import org.dueattendant149.kwhale.ui.components.isSingleLike
+import org.dueattendant149.kwhale.ui.components.itemsIndexedUnique
 import org.dueattendant149.kwhale.ui.components.primaryArtistId
+import org.dueattendant149.kwhale.ui.components.readableNetworkError
+import org.dueattendant149.kwhale.ui.components.stableUniqueKeys
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ArtistAllScreen(
     app: KwhaleApp,
@@ -67,7 +72,12 @@ fun ArtistAllScreen(
     var tab by remember { mutableStateOf(initialTab) }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text(if (tab == 0) "Все треки" else "Все альбомы") },
+            title = {
+                Text(
+                    text = if (tab == 0) "Все треки" else "Все альбомы",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+            },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
@@ -83,7 +93,7 @@ fun ArtistAllScreen(
             },
             selected = tab,
             onSelect = { tab = it },
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = KwhaleSpacing.gutter, vertical = 8.dp),
         )
         if (tab == 0) {
             ArtistTracks(app, artistId, onTrackMenu, onOpenCollection)
@@ -123,7 +133,7 @@ private fun ArtistTracks(
             }
             .onFailure {
                 if (items.isEmpty()) {
-                    error = it.message ?: "Ошибка сети"
+                    error = readableNetworkError(it)
                 } else {
                     snackbarHost?.showSnackbar("Не удалось обновить список")
                 }
@@ -149,7 +159,7 @@ private fun ArtistTracks(
     }
 
     if (loading) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = KwhaleSpacing.gutter)) {
             repeat(8) { TrackRowSkeleton() }
         }
         return
@@ -177,18 +187,20 @@ private fun ArtistTracks(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 20.dp,
-            end = 20.dp,
+            start = KwhaleSpacing.gutter,
+            end = KwhaleSpacing.gutter,
             bottom = 24.dp + miniPlayerBottom,
         ),
     ) {
-        itemsIndexed(items, key = { index, track -> "${track.id}:$index" }) { index, track ->
+        itemsIndexedUnique(items, key = { index, track -> "${track.id}:$index" }) { index, track ->
             val isLiked = app.reactions.isLiked(track.id, track.isLiked, likedOverrides)
             TrackRow(
                 track = track,
                 api = app.api,
                 liked = isLiked,
                 isCurrent = playerState.current?.remoteId == track.id,
+                isPlaying = playerState.isPlaying,
+                groupedShape = groupedItemShape(index, items.size),
                 onClick = { app.player.playQueue(items.map { it.toUi(app.api) }, index, surface = "artist") },
                 onToggleLike = {
                     app.reactions.toggleLike(
@@ -250,7 +262,7 @@ private fun ArtistAlbums(
             }
             .onFailure {
                 if (items.isEmpty()) {
-                    error = it.message ?: "Ошибка сети"
+                    error = readableNetworkError(it)
                 } else {
                     snackbarHost?.showSnackbar("Не удалось обновить список")
                 }
@@ -305,13 +317,23 @@ private fun ArtistAlbums(
     } else {
         GridCells.Fixed(2)
     }
+    val filteredAlbums = remember(items, typeFilter) {
+        items.filter { album ->
+            when (typeFilter) {
+                "album" -> !isSingleLike(album)
+                "single" -> isSingleLike(album)
+                else -> true
+            }
+        }
+    }
+    val albumKeys = remember(filteredAlbums) { stableUniqueKeys(filteredAlbums) { it.id } }
     LazyVerticalGrid(
         columns = gridColumns,
         state = gridState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 20.dp,
-            end = 20.dp,
+            start = KwhaleSpacing.gutter,
+            end = KwhaleSpacing.gutter,
             top = 8.dp,
             bottom = 24.dp + miniPlayerBottom,
         ),
@@ -332,16 +354,10 @@ private fun ArtistAlbums(
                 compact = true,
             )
         }
-        items(
-            items.filter { album ->
-                when (typeFilter) {
-                    "album" -> !isSingleLike(album)
-                    "single" -> isSingleLike(album)
-                    else -> true
-                }
-            },
-            key = { it.id },
-        ) { album ->
+        itemsIndexed(
+            items = filteredAlbums,
+            key = { idx, _ -> albumKeys[idx] },
+        ) { _, album ->
             AlbumCard(
                 album = album,
                 api = app.api,

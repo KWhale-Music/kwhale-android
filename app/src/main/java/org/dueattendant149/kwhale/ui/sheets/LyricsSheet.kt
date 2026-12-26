@@ -32,7 +32,9 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,11 +62,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.model.Track
 import org.dueattendant149.kwhale.network.model.LyricsLine
 import org.dueattendant149.kwhale.ui.components.EmptyState
 import org.dueattendant149.kwhale.ui.components.ErrorState
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LyricsSheet(
     app: KwhaleApp,
@@ -164,13 +168,13 @@ fun LyricsSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                    .padding(horizontal = KwhaleSpacing.gutter, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = "Текст песни",
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
                     )
                     Text(
                         text = "${track.title} · ${track.artist}",
@@ -179,13 +183,14 @@ fun LyricsSheet(
                     )
                 }
                 if (fullText.isNotEmpty()) {
-                    IconButton(onClick = {
+                    FilledTonalIconButton(onClick = {
                         clipboard.setText(AnnotatedString(fullText))
                         scope.launch { snackbarHostState.showSnackbar("Текст скопирован") }
                     }) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать текст")
                     }
-                    IconButton(onClick = {
+                    Spacer(Modifier.width(6.dp))
+                    FilledTonalIconButton(onClick = {
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, "${track.artist} — ${track.title}\n\n$fullText")
@@ -226,7 +231,7 @@ fun LyricsSheet(
                             contentPadding = PaddingValues(vertical = 80.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp),
+                                .padding(horizontal = KwhaleSpacing.gutter),
                         ) {
                             itemsIndexed(
                                 items = lines,
@@ -303,7 +308,7 @@ fun LyricsSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .padding(20.dp)
+                            .padding(KwhaleSpacing.gutter)
                             .verticalScroll(rememberScrollState()),
                     )
                 }

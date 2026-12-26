@@ -5,40 +5,33 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,23 +40,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.BuildConfig
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.download.Downloads
 import org.dueattendant149.kwhale.player.PlaybackCache
 import org.dueattendant149.kwhale.ui.components.AccountEditDialog
+import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceOption
+import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceSheet
+import org.dueattendant149.kwhale.ui.components.ExpressiveConfirmDialog
+import org.dueattendant149.kwhale.ui.components.ExpressiveSectionTitle
+import org.dueattendant149.kwhale.ui.components.ExpressiveSettingsRow
+import org.dueattendant149.kwhale.ui.components.ExpressiveToggleRow
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
+import org.dueattendant149.kwhale.ui.components.groupedItemShape
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(
     app: KwhaleApp,
@@ -84,9 +84,9 @@ fun SettingsScreen(
     var streamQuality by remember { mutableStateOf(settings.streamQuality) }
     var downloadQuality by remember { mutableStateOf(settings.downloadQuality) }
     var cacheLimitMb by remember { mutableStateOf(settings.cacheLimitMb) }
-    var showStreamQualityDialog by remember { mutableStateOf(false) }
-    var showDownloadQualityDialog by remember { mutableStateOf(false) }
-    var showCacheLimitDialog by remember { mutableStateOf(false) }
+    var showStreamQualitySheet by remember { mutableStateOf(false) }
+    var showDownloadQualitySheet by remember { mutableStateOf(false) }
+    var showCacheLimitSheet by remember { mutableStateOf(false) }
     var persistShuffleRepeat by remember { mutableStateOf(settings.persistShuffleRepeat) }
     var preserveUpNext by remember { mutableStateOf(settings.preserveUpNextOnQueueReplace) }
     var previousRestarts by remember { mutableStateOf(settings.previousRestartsTrack) }
@@ -114,9 +114,15 @@ fun SettingsScreen(
             snackbar?.showSnackbar(if (granted) "Уведомления включены" else "Уведомления отклонены")
         }
     }
+
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("Настройки") },
+            title = {
+                Text(
+                    text = "Настройки",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+            },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
@@ -130,94 +136,117 @@ fun SettingsScreen(
                 .widthIn(max = 960.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .padding(horizontal = KwhaleSpacing.gutter)
                 .padding(bottom = 24.dp + miniPlayerBottom),
         ) {
-            SettingsRow(
+            // Group 1: Main
+            ExpressiveSectionTitle("Основное", modifier = Modifier.padding(top = 4.dp))
+            ExpressiveSettingsRow(
                 title = "Аккаунт",
                 subtitle = displayNameInput.ifBlank { accountEmail.ifBlank { null } },
                 icon = Icons.Rounded.AccountCircle,
-            ) {
-                showAccount.value = true
-            }
-            SettingsRow("Оформление", icon = Icons.Rounded.Palette, onClick = onAppearance)
-            SettingsRow("Уведомления", icon = Icons.Rounded.Notifications) {
-                val granted = Build.VERSION.SDK_INT < 33 ||
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED
-                if (granted) {
-                    scope.launch { snackbar?.showSnackbar("Уведомления включены") }
-                } else if (Build.VERSION.SDK_INT >= 33) {
-                    notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            SettingsSectionLabel("Воспроизведение и очередь")
-            SettingsToggleRow(
+                shape = groupedItemShape(0, 3),
+                onClick = { showAccount.value = true },
+            )
+            ExpressiveSettingsRow(
+                title = "Оформление",
+                subtitle = "Тема, акценты и динамический цвет",
+                icon = Icons.Rounded.Palette,
+                shape = groupedItemShape(1, 3),
+                onClick = onAppearance,
+            )
+            ExpressiveSettingsRow(
+                title = "Уведомления",
+                icon = Icons.Rounded.Notifications,
+                shape = groupedItemShape(2, 3),
+                onClick = {
+                    val granted = Build.VERSION.SDK_INT < 33 ||
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                        PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        scope.launch { snackbar?.showSnackbar("Уведомления включены") }
+                    } else if (Build.VERSION.SDK_INT >= 33) {
+                        notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                },
+            )
+
+            // Group 2: Playback & Queue
+            ExpressiveSectionTitle("Воспроизведение и очередь")
+            ExpressiveToggleRow(
                 title = "Умное перемешивание",
                 subtitle = "Учитывать вкусы и разносить одного артиста и альбом в очереди",
                 checked = smartShuffleEnabled,
+                shape = groupedItemShape(0, 7),
                 onCheckedChange = {
                     smartShuffleEnabled = it
                     settings.smartShuffleEnabled = it
                 },
             )
-            SettingsToggleRow(
+            ExpressiveToggleRow(
                 title = "Сохранять перемешивание и повтор",
                 subtitle = "Восстанавливать выбранные режимы после перезапуска",
                 checked = persistShuffleRepeat,
+                shape = groupedItemShape(1, 7),
                 onCheckedChange = {
                     persistShuffleRepeat = it
                     settings.persistShuffleRepeat = it
                 },
             )
-            SettingsToggleRow(
+            ExpressiveToggleRow(
                 title = "Сохранять «Играть следующим»",
                 subtitle = "Не очищать добавленные треки при запуске другого плейлиста",
                 checked = preserveUpNext,
+                shape = groupedItemShape(2, 7),
                 onCheckedChange = {
                     preserveUpNext = it
                     settings.preserveUpNextOnQueueReplace = it
                 },
             )
-            SettingsToggleRow(
+            ExpressiveToggleRow(
                 title = "«Назад» перезапускает трек",
                 subtitle = "Нажатие после 3 секунд воспроизведения возвращает в начало трека",
                 checked = previousRestarts,
+                shape = groupedItemShape(3, 7),
                 onCheckedChange = {
                     previousRestarts = it
                     settings.previousRestartsTrack = it
                 },
             )
-            SettingsToggleRow(
+            ExpressiveToggleRow(
                 title = "Свайп по обложке",
                 subtitle = "Переключать треки смахиванием обложки влево/вправо",
                 checked = artworkSwipe,
+                shape = groupedItemShape(4, 7),
                 onCheckedChange = {
                     artworkSwipe = it
                     settings.artworkSwipeEnabled = it
                 },
             )
-            SettingsToggleRow(
+            ExpressiveToggleRow(
                 title = "Пропускать при дизлайке",
                 subtitle = "Автоматически переходить к следующему треку",
                 checked = skipOnDislike,
+                shape = groupedItemShape(5, 7),
                 onCheckedChange = {
                     skipOnDislike = it
                     settings.skipOnDislike = it
                 },
             )
-            SettingsToggleRow(
+            ExpressiveToggleRow(
                 title = "Открывать плеер при запуске",
                 subtitle = "Разворачивать экран плеера при включении трека или плейлиста",
                 checked = autoOpenPlayer,
+                shape = groupedItemShape(6, 7),
                 onCheckedChange = {
                     autoOpenPlayer = it
                     settings.autoOpenPlayerOnPlay = it
                 },
             )
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            SettingsSectionLabel("Офлайн и кэш")
-            SettingsRow(
+
+            // Group 3: Offline & Cache
+            ExpressiveSectionTitle("Офлайн и кэш")
+            ExpressiveSettingsRow(
                 title = "Качество стриминга",
                 subtitle = when (streamQuality) {
                     "AUTO" -> "Авто (Opus 160k, ниже при слабой сети)"
@@ -226,9 +255,11 @@ fun SettingsScreen(
                     "LOW" -> "Opus 64 kbps"
                     else -> "Оригинал"
                 },
-                icon = Icons.Rounded.PlayCircle,
-            ) { showStreamQualityDialog = true }
-            SettingsRow(
+                icon = Icons.Rounded.GraphicEq,
+                shape = groupedItemShape(0, 8),
+                onClick = { showStreamQualitySheet = true },
+            )
+            ExpressiveSettingsRow(
                 title = "Качество загрузок",
                 subtitle = when (downloadQuality) {
                     "HIGH" -> "Opus 160 kbps"
@@ -237,56 +268,86 @@ fun SettingsScreen(
                     else -> "Оригинал"
                 },
                 icon = Icons.Rounded.CloudDownload,
-            ) { showDownloadQualityDialog = true }
-            SettingsRow(
+                shape = groupedItemShape(1, 8),
+                onClick = { showDownloadQualitySheet = true },
+            )
+            ExpressiveSettingsRow(
                 title = "Лимит кэша",
                 subtitle = if (cacheLimitMb <= 0) "Отключён" else "$cacheLimitMb МБ (автоограничение ≤15% свободного места)",
-                icon = Icons.Rounded.PlayCircle,
-            ) { showCacheLimitDialog = true }
-            SettingsRow("Загрузки", icon = Icons.Rounded.CloudDownload, onClick = onDownloads)
-            SettingsToggleRow(
+                icon = Icons.Rounded.Storage,
+                shape = groupedItemShape(2, 8),
+                onClick = { showCacheLimitSheet = true },
+            )
+            ExpressiveSettingsRow(
+                title = "Загрузки",
+                icon = Icons.Rounded.CloudDownload,
+                shape = groupedItemShape(3, 8),
+                onClick = onDownloads,
+            )
+            ExpressiveToggleRow(
                 title = "Автоскачивание лайков",
                 subtitle = "Сохранять новые любимые треки в память устройства",
                 checked = autoDownloadLikes,
+                shape = groupedItemShape(4, 8),
                 onCheckedChange = {
                     autoDownloadLikes = it
                     settings.autoDownloadLikes = it
                 },
             )
-            SettingsToggleRow(
+            ExpressiveToggleRow(
                 title = "Скачивать только по Wi-Fi",
                 subtitle = "Приостанавливать фоновые загрузки в мобильной сети",
                 checked = downloadWifiOnly,
+                shape = groupedItemShape(5, 8),
                 onCheckedChange = {
                     downloadWifiOnly = it
                     settings.downloadWifiOnly = it
                     Downloads.rescheduleIfPending(context)
                 },
             )
-            SettingsToggleRow(
+            ExpressiveToggleRow(
                 title = "Предзагрузка очереди",
                 subtitle = "2–3 следующих трека: первые 10–15 секунд в целевом качестве",
                 checked = prefetchEnabled,
+                shape = groupedItemShape(6, 8),
                 onCheckedChange = {
                     prefetchEnabled = it
                     settings.prefetchEnabled = it
                 },
             )
-            SettingsRow("Кэш воспроизведения", icon = Icons.Rounded.PlayCircle) {
-                showCache.value = true
-            }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            SettingsRow("История", icon = Icons.Rounded.History, onClick = onHistory)
-            SettingsRow("О приложении", icon = Icons.Rounded.Info) {
-                showAbout.value = true
-            }
-            SettingsRow(
+            ExpressiveSettingsRow(
+                title = "Кэш воспроизведения",
+                icon = Icons.Rounded.PlayCircle,
+                shape = groupedItemShape(7, 8),
+                onClick = { showCache.value = true },
+            )
+
+            // Group 4: About
+            ExpressiveSectionTitle("О приложении")
+            ExpressiveSettingsRow(
+                title = "История",
+                icon = Icons.Rounded.History,
+                shape = groupedItemShape(0, 3),
+                onClick = onHistory,
+            )
+            ExpressiveSettingsRow(
+                title = "О приложении",
+                subtitle = "KWhale ${BuildConfig.VERSION_NAME}",
+                icon = Icons.Rounded.Info,
+                shape = groupedItemShape(1, 3),
+                onClick = { showAbout.value = true },
+            )
+            ExpressiveSettingsRow(
                 title = "Сервер API",
                 subtitle = settings.apiBaseUrl,
                 icon = Icons.Rounded.Code,
-            ) {
-                scope.launch { snackbar?.showSnackbar("API: ${settings.apiBaseUrl}") }
-            }
+                shape = groupedItemShape(2, 3),
+                showChevron = false,
+                onClick = {
+                    scope.launch { snackbar?.showSnackbar("API: ${settings.apiBaseUrl}") }
+                },
+            )
+            Spacer(Modifier.height(8.dp))
         }
     }
 
@@ -310,195 +371,98 @@ fun SettingsScreen(
     }
 
     if (showAbout.value) {
-        AlertDialog(
-            onDismissRequest = { showAbout.value = false },
-            title = { Text("О приложении") },
-            text = {
-                Text(
-                    "KWhale ${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})\n" +
-                        "Музыкальный клиент KWhale",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showAbout.value = false }) { Text("OK") }
-            },
+        ExpressiveConfirmDialog(
+            icon = Icons.Rounded.Info,
+            title = "О приложении",
+            message = "KWhale ${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})\n" +
+                "Музыкальный клиент KWhale",
+            confirmLabel = "OK",
+            dismissLabel = null,
+            onConfirm = { showAbout.value = false },
+            onDismiss = { showAbout.value = false },
         )
     }
 
     if (showCache.value) {
         val playbackCache = remember { PlaybackCache.get(context, settings.cacheLimitMb) }
-        AlertDialog(
-            onDismissRequest = { showCache.value = false },
-            title = { Text("Кэш воспроизведения") },
-            text = {
-                Text(
-                    "${playbackCache.usedMb} МБ из ${playbackCache.maxMb} МБ.\n\n" +
-                        "Сюда попадают первые 10–15 секунд следующих треков и уже прослушанное. " +
-                        "Ручные загрузки здесь не дублируются и не удаляются.",
+        ExpressiveConfirmDialog(
+            icon = Icons.Rounded.Storage,
+            title = "Кэш воспроизведения",
+            message = "${playbackCache.usedMb} МБ из ${playbackCache.maxMb} МБ.\n\n" +
+                "Сюда попадают первые 10–15 секунд следующих треков и уже прослушанное. " +
+                "Ручные загрузки здесь не дублируются и не удаляются.",
+            confirmLabel = "Очистить",
+            dismissLabel = "Закрыть",
+            onConfirm = {
+                showCache.value = false
+                scope.launch(Dispatchers.IO) {
+                    playbackCache.clear()
+                    launch(Dispatchers.Main) {
+                        snackbar?.showSnackbar("Кэш воспроизведения очищен")
+                    }
+                }
+            },
+            onDismiss = { showCache.value = false },
+        )
+    }
+
+    if (showStreamQualitySheet) {
+        ExpressiveChoiceSheet(
+            title = "Качество стриминга",
+            selectedKey = streamQuality,
+            options = listOf(
+                ExpressiveChoiceOption("AUTO", "Авто", "Opus 160k → ниже при медленной сети", Icons.Rounded.GraphicEq),
+                ExpressiveChoiceOption("HIGH", "Opus 160 kbps", "Высокое качество", Icons.Rounded.GraphicEq),
+                ExpressiveChoiceOption("NORMAL", "Opus 96 kbps", "Сбалансированно", Icons.Rounded.GraphicEq),
+                ExpressiveChoiceOption("LOW", "Opus 64 kbps", "Экономия трафика", Icons.Rounded.GraphicEq),
+                ExpressiveChoiceOption("ORIGINAL", "Оригинал", "FLAC / исходный файл", Icons.Rounded.GraphicEq),
+            ),
+            onSelect = { key ->
+                streamQuality = key
+                settings.streamQuality = key
+                showStreamQualitySheet = false
+            },
+            onDismiss = { showStreamQualitySheet = false },
+        )
+    }
+
+    if (showDownloadQualitySheet) {
+        ExpressiveChoiceSheet(
+            title = "Качество загрузок",
+            selectedKey = downloadQuality,
+            options = listOf(
+                ExpressiveChoiceOption("HIGH", "Opus 160 kbps", "Рекомендуется", Icons.Rounded.CloudDownload),
+                ExpressiveChoiceOption("NORMAL", "Opus 96 kbps", "Компактно", Icons.Rounded.CloudDownload),
+                ExpressiveChoiceOption("LOW", "Opus 64 kbps", "Минимум места", Icons.Rounded.CloudDownload),
+                ExpressiveChoiceOption("ORIGINAL", "Оригинал", "FLAC / исходный файл", Icons.Rounded.CloudDownload),
+            ),
+            onSelect = { key ->
+                downloadQuality = key
+                settings.downloadQuality = key
+                showDownloadQualitySheet = false
+            },
+            onDismiss = { showDownloadQualitySheet = false },
+        )
+    }
+
+    if (showCacheLimitSheet) {
+        ExpressiveChoiceSheet(
+            title = "Лимит кэша",
+            selectedKey = cacheLimitMb,
+            options = listOf(512, 1024, 2048, 4096, 8192, 0).map { mb ->
+                ExpressiveChoiceOption(
+                    key = mb,
+                    title = if (mb <= 0) "Отключить кэш" else "$mb МБ",
+                    subtitle = if (mb <= 0) "Потоки не сохраняются локально" else null,
+                    icon = Icons.Rounded.Storage,
                 )
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showCache.value = false
-                    scope.launch(Dispatchers.IO) {
-                        playbackCache.clear()
-                        launch(Dispatchers.Main) {
-                            snackbar?.showSnackbar("Кэш воспроизведения очищен")
-                        }
-                    }
-                }) { Text("Очистить") }
+            onSelect = { mb ->
+                cacheLimitMb = mb
+                settings.cacheLimitMb = mb
+                showCacheLimitSheet = false
             },
-            dismissButton = {
-                TextButton(onClick = { showCache.value = false }) { Text("Закрыть") }
-            },
+            onDismiss = { showCacheLimitSheet = false },
         )
     }
-
-    if (showStreamQualityDialog) {
-        val options = listOf(
-            "AUTO" to "Авто (Opus 160k → ниже при медленной сети)",
-            "HIGH" to "Opus 160 kbps",
-            "NORMAL" to "Opus 96 kbps",
-            "LOW" to "Opus 64 kbps",
-            "ORIGINAL" to "Оригинал (FLAC / исходник)",
-        )
-        AlertDialog(
-            onDismissRequest = { showStreamQualityDialog = false },
-            title = { Text("Качество стриминга") },
-            text = {
-                Column {
-                    options.forEach { (key, label) ->
-                        ListItem(
-                            headlineContent = { Text(label) },
-                            colors = ListItemDefaults.colors(
-                                containerColor = if (streamQuality == key) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else Color.Transparent,
-                            ),
-                            modifier = Modifier.clickable {
-                                streamQuality = key
-                                settings.streamQuality = key
-                                showStreamQualityDialog = false
-                            },
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showStreamQualityDialog = false }) { Text("Закрыть") }
-            },
-        )
-    }
-
-    if (showDownloadQualityDialog) {
-        val options = listOf(
-            "HIGH" to "Opus 160 kbps (рекомендуется)",
-            "NORMAL" to "Opus 96 kbps",
-            "LOW" to "Opus 64 kbps",
-            "ORIGINAL" to "Оригинал",
-        )
-        AlertDialog(
-            onDismissRequest = { showDownloadQualityDialog = false },
-            title = { Text("Качество загрузок") },
-            text = {
-                Column {
-                    options.forEach { (key, label) ->
-                        ListItem(
-                            headlineContent = { Text(label) },
-                            colors = ListItemDefaults.colors(
-                                containerColor = if (downloadQuality == key) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else Color.Transparent,
-                            ),
-                            modifier = Modifier.clickable {
-                                downloadQuality = key
-                                settings.downloadQuality = key
-                                showDownloadQualityDialog = false
-                            },
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDownloadQualityDialog = false }) { Text("Закрыть") }
-            },
-        )
-    }
-
-    if (showCacheLimitDialog) {
-        val options = listOf(512, 1024, 2048, 4096, 8192, 0)
-        AlertDialog(
-            onDismissRequest = { showCacheLimitDialog = false },
-            title = { Text("Лимит кэша") },
-            text = {
-                Column {
-                    options.forEach { mb ->
-                        val label = if (mb <= 0) "Отключить кэш" else "$mb МБ"
-                        ListItem(
-                            headlineContent = { Text(label) },
-                            colors = ListItemDefaults.colors(
-                                containerColor = if (cacheLimitMb == mb) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else Color.Transparent,
-                            ),
-                            modifier = Modifier.clickable {
-                                cacheLimitMb = mb
-                                settings.cacheLimitMb = mb
-                                showCacheLimitDialog = false
-                            },
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCacheLimitDialog = false }) { Text("Закрыть") }
-            },
-        )
-    }
-}
-
-@Composable
-private fun SettingsSectionLabel(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-    )
-}
-
-@Composable
-private fun SettingsRow(
-    title: String,
-    subtitle: String? = null,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = subtitle?.let { { Text(it) } },
-        leadingContent = { Icon(icon, contentDescription = null) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-    )
-}
-
-@Composable
-private fun SettingsToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = { Text(subtitle) },
-        trailingContent = {
-            Switch(checked = checked, onCheckedChange = null)
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier
-            .fillMaxWidth()
-            .toggleable(
-                value = checked,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            ),
-    )
 }

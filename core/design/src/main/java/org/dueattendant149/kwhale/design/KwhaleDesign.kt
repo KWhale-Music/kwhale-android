@@ -35,14 +35,14 @@ object KwhaleSpacing {
     val xxxl = 40.dp
 
     /** Horizontal page gutter, identical on every screen. */
-    val gutter = 20.dp
+    val gutter = 16.dp
 
     /** Cover thumbnail inside a list row. */
     val cover = 48.dp
 
-    /** Extra bottom space a scroll list needs for the floating player (~78 dp + clearance). */
-    val miniPlayer = 84.dp
-    val navBar = 80.dp
+    /** Extra bottom space a scroll list needs for the floating player (~72 dp + clearance). */
+    val miniPlayer = 80.dp
+    val navBar = 72.dp
 }
 
 /** Extra bottom padding scroll lists should reserve for the floating mini-player / nav bars. */

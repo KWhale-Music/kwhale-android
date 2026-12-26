@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -24,17 +26,14 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,13 +54,19 @@ import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.data.filterAndSortLibraryTracks
 import org.dueattendant149.kwhale.design.KwhaleCenteredLoading
 import org.dueattendant149.kwhale.design.KwhaleLoadingIndicator
+import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.network.KwhaleApi
 import org.dueattendant149.kwhale.network.model.Album
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
 import org.dueattendant149.kwhale.network.model.TracksPage
 import org.dueattendant149.kwhale.ui.components.CoverArt
+import org.dueattendant149.kwhale.ui.components.ExpressiveModalBottomSheet
+import org.dueattendant149.kwhale.ui.components.ExpressiveTonalTextField
 import org.dueattendant149.kwhale.ui.components.artistLine
+import org.dueattendant149.kwhale.ui.components.groupedItemShape
 import org.dueattendant149.kwhale.ui.components.imageUrl
+import org.dueattendant149.kwhale.ui.components.itemsIndexedUnique
+import org.dueattendant149.kwhale.ui.components.readableNetworkError
 import org.dueattendant149.kwhale.util.suspendRunCatching
 
 @Composable
@@ -155,7 +160,7 @@ internal fun CollectionSkeleton() {
     KwhaleCenteredLoading()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AddTracksSheet(
     app: KwhaleApp,
@@ -178,7 +183,7 @@ internal fun AddTracksSheet(
 
     LaunchedEffect(reloadKey) {
         val res = app.library.ensureSynced(force = reloadKey > 0)
-        loadError = res.exceptionOrNull()?.message
+        loadError = res.exceptionOrNull()?.let { readableNetworkError(it) }
     }
 
     val filtered = remember(all, query, existingIds) {
@@ -187,24 +192,22 @@ internal fun AddTracksSheet(
     }
     val searching = false
 
-    ModalBottomSheet(
-        onDismissRequest = { if (!saving) onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
+    ExpressiveModalBottomSheet(onDismissRequest = { if (!saving) onDismiss() }) {
         Box(Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                    .padding(horizontal = KwhaleSpacing.gutter)
+                    .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("Добавить треки", style = MaterialTheme.typography.headlineSmall)
-                OutlinedTextField(
+                Text("Добавить треки", style = MaterialTheme.typography.headlineSmallEmphasized)
+                ExpressiveTonalTextField(
                     value = query,
                     onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Поиск в библиотеке") },
+                    label = "Поиск в библиотеке",
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 )
                 when {
                     !ready || loading || searching -> Box(
@@ -221,7 +224,7 @@ internal fun AddTracksSheet(
                             color = MaterialTheme.colorScheme.error,
                         )
                         Spacer(Modifier.height(8.dp))
-                        Button(onClick = { reloadKey++ }) { Text("Повторить") }
+                        Button(shape = CircleShape, onClick = { reloadKey++ }) { Text("Повторить") }
                     }
                     filtered.isEmpty() -> Text(
                         if (all.isEmpty()) "В библиотеке пока нет треков" else "Ничего не найдено",
@@ -230,44 +233,57 @@ internal fun AddTracksSheet(
                         modifier = Modifier.padding(vertical = 20.dp),
                     )
                     else -> LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
-                        items(filtered, key = { it.id }, contentType = { "track" }) { track ->
+                        itemsIndexedUnique(filtered, key = { _, t -> t.id }, contentType = { _, _ -> "track" }) { index, track ->
                             val checked = track.id in selected
-                            ListItem(
-                                headlineContent = {
-                                    Text(
-                                        track.title,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 1.dp),
+                                shape = groupedItemShape(index, filtered.size),
+                                color = if (checked) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
                                 },
-                                supportingContent = {
-                                    Text(
-                                        track.artistLine(),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                onClick = {
+                                    selected = if (checked) selected - track.id else selected + track.id
                                 },
-                                leadingContent = {
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     CoverArt(
                                         imageUrl = track.imageUrl(app.api, size = "sm"),
                                         modifier = Modifier.size(44.dp),
-                                        shape = MaterialTheme.shapes.small,
+                                        shape = RoundedCornerShape(10.dp),
+                                        decodeSizeDp = 72.dp,
                                         seed = track.title,
                                     )
-                                },
-                                trailingContent = {
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            track.title,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            track.artistLine(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                     Checkbox(
                                         checked = checked,
-                                        onCheckedChange = {
-                                            selected = if (checked) selected - track.id else selected + track.id
-                                        },
+                                        onCheckedChange = null,
                                     )
-                                },
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                modifier = Modifier.clickable {
-                                    selected = if (checked) selected - track.id else selected + track.id
-                                },
-                            )
+                                }
+                            }
                         }
                     }
                 }
@@ -290,10 +306,15 @@ internal fun AddTracksSheet(
                         }
                     },
                     enabled = selected.isNotEmpty() && !saving,
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
                 ) {
                     if (saving) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
                     } else {
                         Text(if (selected.isEmpty()) "Выберите треки" else "Добавить (${selected.size})")
                     }

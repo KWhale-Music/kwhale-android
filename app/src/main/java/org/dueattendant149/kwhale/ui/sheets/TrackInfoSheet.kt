@@ -4,12 +4,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,16 +23,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
 import org.dueattendant149.kwhale.network.model.TrackInfo as ApiTrackInfo
 import org.dueattendant149.kwhale.ui.components.ErrorState
+import org.dueattendant149.kwhale.ui.components.ExpressiveSectionTitle
 
 /**
- * «О треке»: metadata, measured audio quality (track_quality) and sources.
- *
- * The feedback asked for a way to see what the library actually stores for a
- * track — format, bitrate, size, where it plays from.
+ * «О треке»: metadata, measured audio quality (track_quality) and sources
+ * arranged in grouped M3 Expressive tonal cards.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TrackInfoSheet(
     app: KwhaleApp,
@@ -39,7 +43,8 @@ fun TrackInfoSheet(
     var info by remember(track.id) { mutableStateOf<ApiTrackInfo?>(null) }
     var failed by remember(track.id) { mutableStateOf(false) }
 
-    LaunchedEffect(track.id) {
+    LaunchedEffect(track.id, failed) {
+        if (failed) return@LaunchedEffect
         runCatching { app.api.trackInfo(track.id) }
             .onSuccess { info = it; failed = false }
             .onFailure { failed = true }
@@ -49,12 +54,13 @@ fun TrackInfoSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
+            .padding(horizontal = KwhaleSpacing.gutter)
             .padding(bottom = 28.dp),
     ) {
         Text(
             text = "О треке",
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.headlineSmallEmphasized,
+            modifier = Modifier.padding(vertical = 8.dp),
         )
         when {
             failed -> ErrorState(
@@ -66,90 +72,107 @@ fun TrackInfoSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             info == null -> org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+                modifier = Modifier.padding(vertical = 24.dp),
             )
             else -> {
                 val data = info ?: return@Column
                 val meta = data.track
-                InfoRow("Название", meta.title)
-                InfoRow("Исполнитель", meta.artists.joinToString(", ") { it.name }.ifBlank { "—" })
-                meta.album?.let { InfoRow("Альбом", it.title) }
-                meta.year?.let { InfoRow("Год", it.toString()) }
-                meta.genre?.let { InfoRow("Жанр", it.name) }
-                data.isrc?.let { InfoRow("ISRC", it) }
-                val measured = data.quality?.measuredDurationMs
-                InfoRow(
-                    "Длительность",
-                    formatDuration(measured ?: meta.durationMs),
-                )
+                val generalRows = buildList {
+                    add("Название" to meta.title)
+                    add("Исполнитель" to meta.artists.joinToString(", ") { it.name }.ifBlank { "—" })
+                    meta.album?.let { add("Альбом" to it.title) }
+                    meta.year?.let { add("Год" to it.toString()) }
+                    meta.genre?.let { add("Жанр" to it.name) }
+                    data.isrc?.let { add("ISRC" to it) }
+                    add("Длительность" to formatDuration(data.quality?.measuredDurationMs ?: meta.durationMs))
+                }
+                ExpressiveSectionTitle("Общее", modifier = Modifier.padding(top = 4.dp))
+                InfoGroupCard(generalRows)
 
                 val quality = data.quality
-                if (quality != null) {
-                    val format = buildString {
-                        append(quality.codec?.uppercase() ?: "—")
-                        if (quality.lossless) append(" · lossless")
+                val audioRows = if (quality != null) {
+                    buildList {
+                        val format = buildString {
+                            append(quality.codec?.uppercase() ?: "—")
+                            if (quality.lossless) append(" · lossless")
+                        }
+                        add("Формат" to format)
+                        quality.bitrateKbps?.let { add("Битрейт" to "$it кбит/с") }
+                        quality.sampleRate?.let { add("Частота" to "${it / 1000} кГц") }
+                        quality.bitDepth?.let { add("Разрядность" to "$it бит") }
+                        quality.channels?.let {
+                            add(
+                                "Каналы" to when (it) {
+                                    1 -> "моно"
+                                    2 -> "стерео"
+                                    else -> "$it"
+                                },
+                            )
+                        }
+                        quality.bytes?.takeIf { it > 0 }?.let { add("Размер" to formatBytes(it)) }
+                        quality.error?.let { add("Проблема" to it) }
                     }
-                    InfoRow("Формат", format)
-                    quality.bitrateKbps?.let { InfoRow("Битрейт", "$it кбит/с") }
-                    quality.sampleRate?.let { InfoRow("Частота", "${it / 1000} кГц") }
-                    quality.bitDepth?.let { InfoRow("Разрядность", "$it бит") }
-                    quality.channels?.let {
-                        InfoRow(
-                            "Каналы",
-                            when (it) {
-                                1 -> "моно"
-                                2 -> "стерео"
-                                else -> "$it"
+                } else {
+                    listOf("Качество" to "файл ещё не сканировался")
+                }
+                ExpressiveSectionTitle("Аудио")
+                InfoGroupCard(audioRows)
+
+                val libRows = buildList {
+                    add(
+                        "В библиотеке" to when (meta.downloadStatus) {
+                            "ready" -> "да, играет с сервера"
+                            "downloading" -> "скачивается"
+                            "failed" -> "ошибка загрузки"
+                            else -> "нет, играет из источника"
+                        },
+                    )
+                    if (data.sources.isNotEmpty()) {
+                        add(
+                            "Источники" to data.sources.joinToString(", ") { source ->
+                                source.connector + if (source.available) "" else " (недоступен)"
                             },
                         )
                     }
-                    quality.bytes?.takeIf { it > 0 }?.let { InfoRow("Размер", formatBytes(it)) }
-                    quality.error?.let { InfoRow("Проблема", it) }
-                } else {
-                    InfoRow("Качество", "файл ещё не сканировался")
                 }
-
-                InfoRow(
-                    "В библиотеке",
-                    when (meta.downloadStatus) {
-                        "ready" -> "да, играет с сервера"
-                        "downloading" -> "скачивается"
-                        "failed" -> "ошибка загрузки"
-                        else -> "нет, играет из источника"
-                    },
-                )
-                if (data.sources.isNotEmpty()) {
-                    InfoRow(
-                        "Источники",
-                        data.sources.joinToString(", ") { source ->
-                            source.connector + if (source.available) "" else " (недоступен)"
-                        },
-                    )
-                }
+                ExpressiveSectionTitle("Библиотека")
+                InfoGroupCard(libRows)
+                Spacer(Modifier.height(4.dp))
             }
         }
     }
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp),
+private fun InfoGroupCard(rows: List<Pair<String, String>>) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(130.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            rows.forEach { (label, value) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp),
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(124.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
     }
 }
 

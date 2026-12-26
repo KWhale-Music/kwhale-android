@@ -1,26 +1,28 @@
 package org.dueattendant149.kwhale.ui.sheets
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,21 +34,28 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.data.toUi
 import org.dueattendant149.kwhale.design.KwhaleLoadingIndicator
 import org.dueattendant149.kwhale.design.KwhalePlural
+import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.network.model.Playlist
 import org.dueattendant149.kwhale.network.model.PlaylistCreate
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
 import org.dueattendant149.kwhale.ui.components.CoverArt
 import org.dueattendant149.kwhale.ui.components.ErrorState
+import org.dueattendant149.kwhale.ui.components.ExpressiveDialogShape
+import org.dueattendant149.kwhale.ui.components.ExpressiveSettingsRow
+import org.dueattendant149.kwhale.ui.components.ExpressiveTonalTextField
+import org.dueattendant149.kwhale.ui.components.groupedItemShape
 import org.dueattendant149.kwhale.ui.components.imageUrl
+import org.dueattendant149.kwhale.ui.components.itemsIndexedUnique
 import org.dueattendant149.kwhale.util.suspendRunCatching
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AddToPlaylistSheet(
     app: KwhaleApp,
@@ -86,19 +95,20 @@ internal fun AddToPlaylistSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 24.dp),
+            .padding(horizontal = KwhaleSpacing.gutter)
+            .padding(bottom = 28.dp),
     ) {
         Text(
             text = "В плейлист",
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.headlineSmallEmphasized,
+            modifier = Modifier.padding(vertical = 8.dp),
         )
         actionError?.let { msg ->
             Text(
                 text = msg,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                modifier = Modifier.padding(bottom = 8.dp),
             )
         }
         when {
@@ -115,51 +125,80 @@ internal fun AddToPlaylistSheet(
                 )
             }
             else -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                ) {
-                    itemsIndexed(playlists, key = { _, p -> p.id }, contentType = { _, _ -> "playlist" }) { _, playlist ->
-                        ListItem(
-                            headlineContent = { Text(playlist.title) },
-                            supportingContent = { Text(KwhalePlural.tracks(playlist.trackCount)) },
-                            leadingContent = {
-                                CoverArt(
-                                    imageUrl = playlist.imageUrl(app.api),
-                                    modifier = Modifier.size(44.dp),
-                                    shape = MaterialTheme.shapes.small,
-                                )
-                            },
-                            trailingContent = {
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier.clickable(enabled = !saving) {
-                                saving = true
-                                actionError = null
-                                scope.launch {
-                                    suspendRunCatching { app.api.addPlaylistTracks(playlist.id, listOf(track.id)) }
-                                        .onSuccess {
-                                            app.events.playlistAdd(track.toUi(app.api), playlist.id, "track_menu")
-                                            saving = false
-                                            onDone()
-                                        }
-                                        .onFailure {
-                                            saving = false
-                                            actionError = "Не удалось добавить в плейлист"
-                                        }
+                ExpressiveSettingsRow(
+                    title = "Новый плейлист",
+                    icon = Icons.Rounded.Add,
+                    shape = groupedItemShape(0, 1),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    enabled = !saving,
+                    onClick = { showCreate = true },
+                )
+                if (playlists.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 400.dp),
+                    ) {
+                        itemsIndexedUnique(playlists, key = { _, p -> p.id }, contentType = { _, _ -> "playlist" }) { index, playlist ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 1.dp),
+                                shape = groupedItemShape(index, playlists.size),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                enabled = !saving,
+                                onClick = {
+                                    saving = true
+                                    actionError = null
+                                    scope.launch {
+                                        suspendRunCatching { app.api.addPlaylistTracks(playlist.id, listOf(track.id)) }
+                                            .onSuccess {
+                                                app.events.playlistAdd(track.toUi(app.api), playlist.id, "track_menu")
+                                                saving = false
+                                                onDone()
+                                            }
+                                            .onFailure {
+                                                saving = false
+                                                actionError = "Не удалось добавить в плейлист"
+                                            }
+                                    }
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CoverArt(
+                                        imageUrl = playlist.imageUrl(app.api),
+                                        modifier = Modifier.size(44.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        decodeSizeDp = 72.dp,
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = playlist.title,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = KwhalePlural.tracks(playlist.trackCount),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    )
                                 }
-                            },
-                        )
-                    }
-                    item(contentType = "create") {
-                        ListItem(
-                            headlineContent = { Text("Новый плейлист") },
-                            leadingContent = { Icon(Icons.Rounded.Add, null) },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier.clickable(enabled = !saving) { showCreate = true },
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -169,15 +208,18 @@ internal fun AddToPlaylistSheet(
     if (showCreate) {
         AlertDialog(
             onDismissRequest = { if (!saving) showCreate = false },
-            title = { Text("Новый плейлист") },
+            shape = ExpressiveDialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Новый плейлист", style = MaterialTheme.typography.headlineSmallEmphasized) },
             text = {
                 Column {
-                    OutlinedTextField(
+                    ExpressiveTonalTextField(
                         value = newName,
                         onValueChange = { newName = it },
                         singleLine = true,
                         enabled = !saving,
-                        label = { Text("Название") },
+                        label = "Название",
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     )
                     actionError?.let { msg ->
                         Spacer(Modifier.height(8.dp))
@@ -190,7 +232,8 @@ internal fun AddToPlaylistSheet(
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
+                    shape = CircleShape,
                     enabled = !saving && newName.trim().isNotEmpty(),
                     onClick = {
                         val name = newName.trim()
@@ -216,7 +259,11 @@ internal fun AddToPlaylistSheet(
                     },
                 ) {
                     if (saving) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
                     } else {
                         Text("Создать")
                     }

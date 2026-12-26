@@ -34,17 +34,19 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -79,21 +81,30 @@ import org.dueattendant149.kwhale.ui.components.AlbumCard
 import org.dueattendant149.kwhale.ui.components.CardCarouselSkeleton
 import org.dueattendant149.kwhale.ui.components.EmptyState
 import org.dueattendant149.kwhale.ui.components.ErrorState
+import org.dueattendant149.kwhale.ui.components.ExpressiveConfirmDialog
+import org.dueattendant149.kwhale.ui.components.ExpressiveConnectedGroup
+import org.dueattendant149.kwhale.ui.components.ExpressiveDialogShape
+import org.dueattendant149.kwhale.ui.components.ExpressiveSegment
+import org.dueattendant149.kwhale.ui.components.ExpressiveTonalTextField
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
+import org.dueattendant149.kwhale.ui.components.readableNetworkError
 import org.dueattendant149.kwhale.ui.components.SectionHeader
 import org.dueattendant149.kwhale.ui.components.ShimmerBox
 import org.dueattendant149.kwhale.ui.components.TrackRow
 import org.dueattendant149.kwhale.ui.components.TrackRowSkeleton
+import org.dueattendant149.kwhale.ui.components.groupedItemShape
 import org.dueattendant149.kwhale.ui.components.imageUrl
+import org.dueattendant149.kwhale.ui.components.itemsIndexedUnique
+import org.dueattendant149.kwhale.ui.components.itemsUnique
 
 private val trackSortModes = listOf(
-    "default" to "Порядок",
-    "added" to "Новые",
-    "title" to "Название",
-    "artist" to "Артист",
+    ExpressiveSegment("default", "Порядок"),
+    ExpressiveSegment("added", "Новые"),
+    ExpressiveSegment("title", "Назв."),
+    ExpressiveSegment("artist", "Артист"),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LibraryScreen(
     app: KwhaleApp,
@@ -139,7 +150,7 @@ fun LibraryScreen(
                     snackbar?.showSnackbar("Трек загружен в библиотеку")
                 }
                 .onFailure { err ->
-                    snackbar?.showSnackbar("Ошибка загрузки: ${err.message ?: "неизвестная ошибка"}")
+                    snackbar?.showSnackbar("Ошибка загрузки: ${readableNetworkError(err, "неизвестная ошибка")}")
                 }
             uploadingTrack = false
         }
@@ -152,7 +163,7 @@ fun LibraryScreen(
         val err = res.exceptionOrNull()
         val hasContent = libState.tracks.isNotEmpty() || libState.playlists.isNotEmpty() || libState.albums.isNotEmpty()
         if (err != null && hasContent && force) {
-            snackbar?.showSnackbar("Не удалось обновить: ${err.message ?: "ошибка сети"}")
+            snackbar?.showSnackbar("Не удалось обновить: ${readableNetworkError(err)}")
         }
     }
 
@@ -259,9 +270,9 @@ fun LibraryScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
-                top = 8.dp,
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
                 bottom = 28.dp + miniPlayerBottom,
             ),
         ) {
@@ -269,17 +280,18 @@ fun LibraryScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 2.dp),
+                        .padding(bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = "Библиотека",
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.headlineMediumEmphasized,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(
+                    Surface(
                         onClick = {
                             if (searchExpanded) {
                                 trackQuery = ""
@@ -288,15 +300,32 @@ fun LibraryScreen(
                                 searchExpanded = true
                             }
                         },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.size(38.dp),
                     ) {
-                        Icon(
-                            imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = if (searchExpanded) "Закрыть поиск" else "Поиск по библиотеке",
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = if (searchExpanded) "Закрыть поиск" else "Поиск по библиотеке",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                     Box {
-                        IconButton(onClick = { showAddMenu = true }) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Добавить в библиотеку")
+                        Surface(
+                            onClick = { showAddMenu = true },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.Add,
+                                    contentDescription = "Добавить в библиотеку",
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                         DropdownMenu(
                             expanded = showAddMenu,
@@ -324,40 +353,53 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    IconButton(onClick = onDownloads) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = "Скачано",
-                            tint = if (activeDownloads.isNotEmpty()) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                        )
+                    Surface(
+                        onClick = onDownloads,
+                        shape = CircleShape,
+                        color = if (activeDownloads.isNotEmpty()) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "Скачано",
+                                tint = if (activeDownloads.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
 
             item(contentType = "block") {
                 AnimatedVisibility(visible = searchExpanded) {
-                    OutlinedTextField(
+                    ExpressiveTonalTextField(
                         value = trackQuery,
                         onValueChange = { trackQuery = it },
                         modifier = Modifier
-                            .fillMaxWidth()
                             .padding(top = 4.dp, bottom = 6.dp)
                             .focusRequester(searchFocus),
-                        placeholder = { Text("Поиск по библиотеке") },
+                        placeholder = "Поиск по библиотеке",
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (trackQuery.isNotEmpty()) {
+                        trailingIcon = if (trackQuery.isNotEmpty()) {
+                            {
                                 IconButton(onClick = { trackQuery = "" }) {
                                     Icon(Icons.Rounded.Close, contentDescription = "Очистить")
                                 }
                             }
+                        } else {
+                            null
                         },
                         singleLine = true,
-                        shape = MaterialTheme.shapes.large,
+                        shape = CircleShape,
                     )
                 }
             }
@@ -395,7 +437,7 @@ fun LibraryScreen(
                 }
                 item(contentType = "carousel") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(filteredCollections, key = { it.key }) { collection ->
+                        itemsUnique(filteredCollections, key = { it.key }) { collection ->
                             AlbumCard(
                                 title = collection.title,
                                 artist = collection.subtitle,
@@ -413,14 +455,14 @@ fun LibraryScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 14.dp, bottom = 4.dp),
+                            .padding(top = 14.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Любимые треки",
-                                style = MaterialTheme.typography.headlineSmall,
+                                style = MaterialTheme.typography.titleLargeEmphasized,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -432,11 +474,11 @@ fun LibraryScreen(
                             }
                             Text(
                                 text = countText,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        FilledTonalIconButton(
+                        Button(
                             onClick = {
                                 val queueSource = playableTracks.ifEmpty { displayedTracks }
                                 if (queueSource.isNotEmpty()) {
@@ -449,8 +491,11 @@ fun LibraryScreen(
                                 }
                             },
                             enabled = displayedTracks.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         ) {
-                            Icon(Icons.Rounded.Shuffle, contentDescription = "Перемешать всё")
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Микс", maxLines = 1, softWrap = false)
                         }
                         FilledTonalIconButton(
                             onClick = { showDownloadDialog = true },
@@ -471,7 +516,7 @@ fun LibraryScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 6.dp),
+                                .padding(bottom = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
@@ -493,24 +538,26 @@ fun LibraryScreen(
                         }
                     }
 
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(trackSortModes, key = { it.first }) { (sortKey, label) ->
-                            FilterChip(
-                                selected = selectedSort == sortKey,
-                                onClick = { selectedSort = sortKey },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.size(4.dp))
+                    ExpressiveConnectedGroup(
+                        options = trackSortModes,
+                        selected = selectedSort,
+                        onSelect = { selectedSort = it },
+                        compact = true,
+                    )
+                    Spacer(Modifier.height(10.dp))
                 }
 
-                itemsIndexed(displayedTracks, key = { _, track -> track.id }) { index, track ->
+                // Omit redundant trailing heart on Liked tracks (+60dp extra room for Cyrillic titles).
+                itemsIndexedUnique(displayedTracks, key = { _, track -> track.id }) { index, track ->
+                    val isCurrent = track.id == currentRemoteId
                     TrackRow(
                         track = track,
                         api = app.api,
                         liked = app.reactions.isLiked(track.id, track.isLiked, likedOverrides),
-                        isCurrent = track.id == currentRemoteId,
+                        isCurrent = isCurrent,
+                        isPlaying = isCurrent && playerState.isPlaying,
+                        showLikeButton = false,
+                        groupedShape = groupedItemShape(index, displayedTracks.size),
                         onClick = {
                             app.player.playQueue(
                                 tracks = displayedTracks.map { it.toUi(app.api) },
@@ -569,68 +616,53 @@ fun LibraryScreen(
 
     if (showDownloadDialog) {
         val missingCount = pendingOfflineTracks.size
-        AlertDialog(
-            onDismissRequest = { showDownloadDialog = false },
-            title = {
-                Text(if (missingCount > 0) "Скачать на устройство?" else "Всё на устройстве")
+        ExpressiveConfirmDialog(
+            icon = Icons.Rounded.DownloadForOffline,
+            title = if (missingCount > 0) "Скачать на устройство?" else "Всё на устройстве",
+            message = if (missingCount > 0) {
+                "В офлайн-очередь будет добавлено треков: $missingCount из ${allTracks.size}" +
+                    if (offlineDownloadedCount > 0) " (уже скачано $offlineDownloadedCount)." else "."
+            } else {
+                "Все ${allTracks.size} треков из библиотеки уже сохранены на устройстве."
             },
-            text = {
-                Text(
-                    if (missingCount > 0) {
-                        "В офлайн-очередь будет добавлено треков: $missingCount из ${allTracks.size}" +
-                            if (offlineDownloadedCount > 0) " (уже скачано $offlineDownloadedCount)." else "."
-                    } else {
-                        "Все ${allTracks.size} треков из библиотеки уже сохранены на устройстве."
-                    },
-                )
-            },
-            confirmButton = {
+            confirmLabel = if (missingCount > 0) "Скачать ($missingCount)" else "К загрузкам",
+            dismissLabel = "Закрыть",
+            onConfirm = {
+                showDownloadDialog = false
                 if (missingCount > 0) {
-                    TextButton(onClick = {
-                        showDownloadDialog = false
-                        val queued = Downloads.enqueueAll(
-                            context = context,
-                            tracks = pendingOfflineTracks.map { it.toUi(app.api) },
+                    val queued = Downloads.enqueueAll(
+                        context = context,
+                        tracks = pendingOfflineTracks.map { it.toUi(app.api) },
+                    )
+                    scope.launch {
+                        snackbar?.showSnackbar(
+                            if (queued > 0) "Добавлено в загрузки: $queued"
+                            else "Нечего скачивать",
                         )
-                        scope.launch {
-                            snackbar?.showSnackbar(
-                                if (queued > 0) "Добавлено в загрузки: $queued"
-                                else "Нечего скачивать",
-                            )
-                        }
-                    }) {
-                        Text("Скачать ($missingCount)")
                     }
                 } else {
-                    TextButton(onClick = {
-                        showDownloadDialog = false
-                        onDownloads()
-                    }) {
-                        Text("К загрузкам")
-                    }
+                    onDownloads()
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showDownloadDialog = false }) {
-                    Text("Закрыть")
-                }
-            },
+            onDismiss = { showDownloadDialog = false },
         )
     }
 
     if (showCreatePlaylist) {
         AlertDialog(
             onDismissRequest = { if (!creatingPlaylist) showCreatePlaylist = false },
-            title = { Text("Новый плейлист") },
+            shape = ExpressiveDialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Новый плейлист", style = MaterialTheme.typography.headlineSmallEmphasized) },
             text = {
                 Column {
-                    OutlinedTextField(
+                    ExpressiveTonalTextField(
                         value = newPlaylistTitle,
                         onValueChange = { newPlaylistTitle = it },
-                        label = { Text("Название") },
+                        label = "Название",
                         singleLine = true,
                         enabled = !creatingPlaylist,
-                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     )
                     createError?.let { msg ->
                         Spacer(Modifier.height(8.dp))
@@ -639,11 +671,12 @@ fun LibraryScreen(
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
+                    shape = CircleShape,
                     enabled = newPlaylistTitle.trim().isNotEmpty() && !creatingPlaylist,
                     onClick = {
                         val name = newPlaylistTitle.trim()
-                        if (name.isEmpty()) return@TextButton
+                        if (name.isEmpty()) return@Button
                         creatingPlaylist = true
                         createError = null
                         scope.launch {
@@ -656,13 +689,17 @@ fun LibraryScreen(
                                 }
                                 .onFailure { err ->
                                     creatingPlaylist = false
-                                    createError = err.message ?: "Не удалось создать плейлист"
+                                    createError = readableNetworkError(err, "Не удалось создать плейлист")
                                 }
                         }
                     },
                 ) {
                     if (creatingPlaylist) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
                     } else {
                         Text("Создать")
                     }

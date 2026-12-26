@@ -4,49 +4,55 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import org.dueattendant149.kwhale.design.KwhaleCoverPalette
 import org.dueattendant149.kwhale.design.rememberReducedMotionEnabled
 import org.dueattendant149.kwhale.player.PlaybackPosition
 import kotlin.math.abs
@@ -112,7 +118,14 @@ internal fun EqualizerIndicator(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Continuous Material 3 media scrubber rendered purely in the Draw phase (Canvas)
+ * so playback interpolation triggers 0 recompositions/sec.
+ *
+ * Geometry: seamless rounded track (4.dp resting, 5.dp dragging) with zero gap cutouts
+ * and a sleek circular thumb (6.dp radius resting, 8.dp radius dragging).
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PlayerSeekBar(
     trackId: Long,
@@ -124,116 +137,197 @@ internal fun PlayerSeekBar(
     onSeek: (Long) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val position by positionFlow.collectAsStateWithLifecycle()
-    val durationMs = position.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
-    val progress = if (durationMs <= 0L) 0f else (position.positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-    var dragValue by remember { mutableStateOf<Float?>(null) }
-    val sliderAnim = remember(trackId) { Animatable(progress) }
-    LaunchedEffect(progress, dragValue) {
-        val dragging = dragValue
-        if (dragging != null) {
-            sliderAnim.snapTo(dragging.coerceIn(0f, 1f))
-        } else {
-            val delta = abs(progress - sliderAnim.value)
-            if (delta > 0.025f) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val positionState = positionFlow.collectAsStateWithLifecycle()
+    val durationMs by remember(fallbackDurationMs) {
+        derivedStateOf { positionState.value.durationMs.takeIf { it > 0L } ?: fallbackDurationMs }
+    }
+    val elapsedSec by remember(trackId) {
+        derivedStateOf { (positionState.value.positionMs / 1000L).coerceAtLeast(0L) }
+    }
+    val targetProgress by remember(trackId, fallbackDurationMs) {
+        derivedStateOf {
+            val dur = positionState.value.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
+            if (dur <= 0L) 0f else (positionState.value.positionMs.toFloat() / dur).coerceIn(0f, 1f)
+        }
+    }
+
+    var isDragging by remember(trackId) { mutableStateOf(false) }
+    var dragFraction by remember(trackId) { mutableFloatStateOf(0f) }
+    val sliderAnim = remember(trackId) { Animatable(targetProgress) }
+
+    LaunchedEffect(targetProgress, isDragging) {
+        if (!isDragging) {
+            val delta = abs(targetProgress - sliderAnim.value)
+            if (reducedMotion) {
+                sliderAnim.snapTo(targetProgress)
+            } else if (delta > 0.025f) {
                 sliderAnim.animateTo(
-                    targetValue = progress,
+                    targetValue = targetProgress,
                     animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
                 )
             } else {
                 sliderAnim.animateTo(
-                    targetValue = progress,
+                    targetValue = targetProgress,
                     animationSpec = tween(durationMillis = 240, easing = LinearEasing),
                 )
             }
         }
     }
 
-    val sliderValue = dragValue ?: sliderAnim.value
-    Slider(
-        value = sliderValue,
-        onValueChange = { dragValue = it.coerceIn(0f, 1f) },
-        onValueChangeFinished = {
-            val finished = dragValue
-            dragValue = null
-            finished?.let { target ->
-                val clamped = target.coerceIn(0f, 1f)
-                scope.launch { sliderAnim.snapTo(clamped) }
-                onSeek((clamped * durationMs).toLong())
-            }
-        },
-        modifier = Modifier.fillMaxWidth(),
-        thumb = {
-            Box(
-                Modifier
-                    .size(20.dp)
-                    .background(accent, CircleShape),
-            )
-        },
-        colors = SliderDefaults.colors(
-            activeTrackColor = accent,
-            inactiveTrackColor = content.copy(alpha = 0.22f),
-        ),
+    val spatialSpec = if (reducedMotion) {
+        snap()
+    } else {
+        MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
+    }
+    val trackHeightState = animateDpAsState(
+        targetValue = if (isDragging) 5.dp else 4.dp,
+        animationSpec = spatialSpec,
+        label = "trackHeight",
     )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = formatVkTime(dragValue?.let { (it * durationMs).toLong() } ?: position.positionMs),
-            style = MaterialTheme.typography.labelSmall,
-            color = secondary,
-        )
-        Text(
-            text = formatVkTime(durationMs),
-            style = MaterialTheme.typography.labelSmall,
-            color = secondary,
-        )
+    val thumbRadiusState = animateDpAsState(
+        targetValue = if (isDragging) 8.dp else 6.dp,
+        animationSpec = spatialSpec,
+        label = "thumbRadius",
+    )
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val inactiveTrackColor = remember(content) { content.copy(alpha = 0.18f) }
+
+    val displayedSec by remember(trackId, fallbackDurationMs) {
+        derivedStateOf {
+            if (isDragging) {
+                ((dragFraction * durationMs).toLong() / 1000L).coerceAtLeast(0L)
+            } else {
+                elapsedSec
+            }
+        }
+    }
+    val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .semantics {
+                    contentDescription = "Позиция воспроизведения"
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = if (isDragging) dragFraction else targetProgress,
+                        range = 0f..1f,
+                    )
+                    setProgress { value ->
+                        val clamped = value.coerceIn(0f, 1f)
+                        if (durationMs > 0L) {
+                            scope.launch { sliderAnim.snapTo(clamped) }
+                            onSeek((clamped * durationMs).toLong())
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+                .pointerInput(trackId, durationMs) {
+                    if (durationMs <= 0L) return@pointerInput
+                    detectTapGestures { offset ->
+                        val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        scope.launch { sliderAnim.snapTo(frac) }
+                        onSeek((frac * durationMs).toLong())
+                    }
+                }
+                .pointerInput(trackId, durationMs) {
+                    if (durationMs <= 0L) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            dragFraction = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            dragFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                        },
+                        onDragEnd = {
+                            val clamped = dragFraction.coerceIn(0f, 1f)
+                            isDragging = false
+                            scope.launch { sliderAnim.snapTo(clamped) }
+                            onSeek((clamped * durationMs).toLong())
+                        },
+                    )
+                },
+        ) {
+            val cy = size.height / 2f
+            val stroke = trackHeightState.value.toPx()
+            val radius = thumbRadiusState.value.toPx()
+            val trackStart = radius
+            val trackEnd = (size.width - radius).coerceAtLeast(trackStart)
+            val fraction = (if (isDragging) dragFraction else sliderAnim.value).coerceIn(0f, 1f)
+            val thumbCx = trackStart + fraction * (trackEnd - trackStart)
+
+            // Full continuous inactive track.
+            drawLine(
+                color = inactiveTrackColor,
+                start = Offset(trackStart, cy),
+                end = Offset(trackEnd, cy),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+
+            // Seamless active track up to thumb center (no gap cutout).
+            if (thumbCx > trackStart) {
+                drawLine(
+                    color = accent,
+                    start = Offset(trackStart, cy),
+                    end = Offset(thumbCx, cy),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            if (isDragging) {
+                drawCircle(
+                    color = surfaceColor,
+                    radius = radius + 2.dp.toPx(),
+                    center = Offset(thumbCx, cy),
+                )
+            }
+            drawCircle(
+                color = accent,
+                radius = radius,
+                center = Offset(thumbCx, cy),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val timeStyle = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+            Text(
+                text = formatVkTime(displayedSec * 1000L),
+                style = timeStyle,
+                color = secondary,
+            )
+            Text(
+                text = formatVkTime(totalSec * 1000L),
+                style = timeStyle,
+                color = secondary,
+            )
+        }
     }
 }
 
+/**
+ * Calm, unified full-screen Material 3 tonal surface for the player.
+ * Eliminates dark blurred artwork stains bleeding beneath header and controls.
+ */
 @Composable
-internal fun PlayerBackground(coverUrl: String?, seed: String, isLight: Boolean) {
-    val gradient = remember(seed, isLight) { KwhaleCoverPalette.gradient(seed, dark = !isLight) }
+internal fun PlayerBackground() {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.linearGradient(gradient)),
-    ) {
-        if (!coverUrl.isNullOrBlank()) {
-            val context = LocalContext.current
-            val smallUrl = remember(coverUrl) {
-                if (coverUrl.contains("/images/") && coverUrl.contains("size=lg")) {
-                    coverUrl.replace("size=lg", "size=sm")
-                } else {
-                    coverUrl
-                }
-            }
-            val request = remember(smallUrl) {
-                ImageRequest.Builder(context)
-                    .data(smallUrl)
-                    .size(128)
-                    .crossfade(false)
-                    .build()
-            }
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(32.dp),
-            )
-        }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    if (isLight) MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                    else MaterialTheme.colorScheme.scrim.copy(alpha = 0.52f),
-                ),
-        )
-    }
+            .background(MaterialTheme.colorScheme.surface),
+    )
 }
 
 internal fun formatVkTime(ms: Long): String {

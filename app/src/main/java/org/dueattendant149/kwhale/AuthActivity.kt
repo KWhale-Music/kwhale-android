@@ -20,20 +20,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +62,10 @@ import org.dueattendant149.kwhale.network.ApiConfig
 import org.dueattendant149.kwhale.network.ApiException
 import org.dueattendant149.kwhale.network.ApiFactory
 import org.dueattendant149.kwhale.network.ServerUrl
+import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceOption
+import org.dueattendant149.kwhale.ui.components.ExpressiveChoiceSheet
+import org.dueattendant149.kwhale.ui.components.ExpressiveTonalTextField
+import org.dueattendant149.kwhale.ui.components.readableNetworkError
 import java.net.ConnectException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
@@ -104,6 +111,7 @@ class AuthActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AuthScreen(
     app: KwhaleApp,
@@ -229,7 +237,7 @@ private fun AuthScreen(
             ) {
         Text(
             text = "KWhale",
-            style = MaterialTheme.typography.displayLarge,
+            style = MaterialTheme.typography.displayLargeEmphasized,
             color = MaterialTheme.colorScheme.primary,
         )
         Text(
@@ -239,26 +247,28 @@ private fun AuthScreen(
         )
         Spacer(Modifier.height(28.dp))
 
-        Card(Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        ) {
             Column(Modifier.padding(16.dp)) {
                 Text(
                     text = "Подключение",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                 )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                Spacer(Modifier.height(10.dp))
+                ExpressiveTonalTextField(
                     value = server,
                     onValueChange = {
                         server = it
                         serverStatus = null
                     },
-                    label = { Text("Сервер") },
-                    placeholder = { Text("music.example.org") },
+                    label = "Сервер",
+                    placeholder = "music.example.org",
                     singleLine = true,
-                    supportingText = {
-                        Text("Домен или полный адрес. https:// добавится автоматически.")
-                    },
-                    modifier = Modifier.fillMaxWidth(),
+                    supportingText = "Домен или полный адрес. https:// добавится автоматически.",
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -285,47 +295,44 @@ private fun AuthScreen(
         Spacer(Modifier.height(20.dp))
         Text(
             text = if (registerMode) "Создать аккаунт" else "Вход",
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.headlineMediumEmphasized,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
 
         if (registerMode) {
-            OutlinedTextField(
+            ExpressiveTonalTextField(
                 value = displayName,
                 onValueChange = { displayName = it },
-                label = { Text("Имя") },
+                label = "Имя",
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
+            ExpressiveTonalTextField(
                 value = invite,
                 onValueChange = { invite = it },
-                label = { Text("Токен авторизации") },
-                supportingText = { Text("Одноразовый токен, его выдаёт администратор") },
+                label = "Токен авторизации",
+                supportingText = "Одноразовый токен, его выдаёт администратор",
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
         }
 
-        OutlinedTextField(
+        ExpressiveTonalTextField(
             value = email,
             onValueChange = { email = it },
-            label = { Text("Email") },
+            label = "Email",
             singleLine = true,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Email,
                 imeAction = ImeAction.Next,
             ),
-            modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
+        ExpressiveTonalTextField(
             value = password,
             onValueChange = { password = it },
-            label = { Text("Пароль") },
+            label = "Пароль",
             singleLine = true,
             visualTransformation = if (showPassword) {
                 VisualTransformation.None
@@ -348,21 +355,17 @@ private fun AuthScreen(
                     )
                 }
             },
-            supportingText = if (registerMode) {
-                { Text("Минимум 8 символов") }
-            } else {
-                null
-            },
+            supportingText = if (registerMode) "Минимум 8 символов" else null,
             isError = registerMode && password.isNotEmpty() && password.length < 8,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { submit() }),
-            modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(20.dp))
         Button(
             onClick = { submit() },
             enabled = !loading,
-            modifier = Modifier.fillMaxWidth(),
+            shape = CircleShape,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
         ) {
             if (loading) {
                 CircularProgressIndicator(
@@ -370,6 +373,7 @@ private fun AuthScreen(
                         .padding(end = 8.dp)
                         .size(18.dp),
                     strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
                 )
             }
             Text(if (registerMode) "Создать аккаунт" else "Войти")
@@ -403,25 +407,23 @@ private fun AuthScreen(
                 add("http://127.0.0.1:19001/v1")
             }
         }.distinct()
-        AlertDialog(
-            onDismissRequest = { showPresets = false },
-            title = { Text("Серверы") },
-            text = {
-                Column {
-                    presets.forEach { preset ->
-                        TextButton(onClick = {
-                            server = preset
-                            serverStatus = null
-                            showPresets = false
-                        }) {
-                            Text(preset, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
+        ExpressiveChoiceSheet(
+            title = "Серверы",
+            selectedKey = server,
+            options = presets.map { preset ->
+                ExpressiveChoiceOption(
+                    key = preset,
+                    title = preset.removePrefix("https://").removePrefix("http://"),
+                    subtitle = if (preset.startsWith("https://")) "HTTPS" else "HTTP (debug)",
+                    icon = Icons.Rounded.Dns,
+                )
             },
-            confirmButton = {
-                TextButton(onClick = { showPresets = false }) { Text("Закрыть") }
+            onSelect = { preset ->
+                server = preset
+                serverStatus = null
+                showPresets = false
             },
+            onDismiss = { showPresets = false },
         )
     }
 }
@@ -440,10 +442,5 @@ private fun authErrorMessage(err: Throwable): String? {
             else -> problem?.detail ?: problem?.title ?: err.message
         }
     }
-    return when (err) {
-        is UnknownHostException -> "Сервер не найден. Проверьте домен и интернет."
-        is ConnectException -> "Не удалось подключиться к серверу."
-        is SSLException -> "Ошибка HTTPS. Проверьте адрес сервера."
-        else -> err.message
-    } ?: "Ошибка сети"
+    return readableNetworkError(err)
 }

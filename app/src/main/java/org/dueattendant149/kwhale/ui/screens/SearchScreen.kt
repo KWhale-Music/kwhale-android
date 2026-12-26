@@ -22,22 +22,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,14 +72,19 @@ import org.dueattendant149.kwhale.ui.components.ArtistCard
 import org.dueattendant149.kwhale.ui.components.CoverArt
 import org.dueattendant149.kwhale.ui.components.EmptyState
 import org.dueattendant149.kwhale.ui.components.ErrorState
+import org.dueattendant149.kwhale.ui.components.ExpressiveTonalPill
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
+import org.dueattendant149.kwhale.ui.components.readableNetworkError
 import org.dueattendant149.kwhale.ui.components.PlaylistCard
 import org.dueattendant149.kwhale.ui.components.SectionHeader
 import org.dueattendant149.kwhale.ui.components.TrackRow
 import org.dueattendant149.kwhale.ui.components.TrackRowSkeleton
 import org.dueattendant149.kwhale.ui.components.artistLine
+import org.dueattendant149.kwhale.ui.components.groupedItemShape
 import org.dueattendant149.kwhale.ui.components.imageUrl
 import org.dueattendant149.kwhale.ui.components.isSingleLike
+import org.dueattendant149.kwhale.ui.components.itemsIndexedUnique
+import org.dueattendant149.kwhale.ui.components.itemsUnique
 import org.dueattendant149.kwhale.ui.components.primaryArtistId
 
 private val searchTypes = listOf(
@@ -204,71 +211,104 @@ fun SearchScreen(
             results = null
             refiningSlowResults = false
             refineError = null
-            error = "Не удалось выполнить поиск: ${e.message ?: "сеть"}"
+            error = "Не удалось выполнить поиск: ${readableNetworkError(e)}"
             loading = false
         }
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
+        // Contained M3 Expressive pill SearchBar (unified 16.dp horizontal margin).
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            placeholder = { Text("Треки, альбомы, артисты") },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            trailingIcon = {
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .height(52.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Треки, альбомы, артисты",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            focusManager.clearFocus()
+                            if (query.isNotBlank()) {
+                                immediateSearch = true
+                                searchTick++
+                            }
+                        }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 if (query.isNotBlank()) {
-                    IconButton(onClick = { query = ""; suggestions = emptyList() }) {
+                    IconButton(
+                        onClick = { query = ""; suggestions = emptyList() },
+                        modifier = Modifier.size(36.dp),
+                    ) {
                         Icon(Icons.Rounded.Clear, contentDescription = "Очистить")
                     }
                 }
-            },
-            singleLine = true,
-            shape = MaterialTheme.shapes.extraLarge,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                focusManager.clearFocus()
-                if (query.isNotBlank()) {
-                    immediateSearch = true
-                    searchTick++
-                }
-            }),
-        )
+            }
+        }
 
         if (query.isNotBlank()) {
-            // Wrap instead of horizontal scroll: five fixed category chips used
-            // to hang half-cut off the right screen edge («обрывки кнопок»).
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
             ) {
                 searchTypes.forEach { (typeKey, label) ->
-                    FilterChip(
+                    ExpressiveTonalPill(
+                        label = label,
                         selected = selectedType == typeKey,
                         onClick = { selectedType = typeKey },
-                        label = { Text(label) },
                     )
                 }
             }
             if (suggestions.isNotEmpty()) {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(bottom = 8.dp),
                 ) {
-                    items(suggestions.take(8), key = { "${it.type}-${it.text}" }) { suggestion ->
-                        FilterChip(
+                    itemsUnique(suggestions.take(8), key = { "${it.type}-${it.text}" }) { suggestion ->
+                        ExpressiveTonalPill(
+                            label = suggestion.text,
                             selected = false,
                             onClick = {
                                 query = suggestion.text
                                 focusManager.clearFocus()
                             },
-                            label = { Text(suggestion.text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
                     }
                 }
@@ -277,7 +317,7 @@ fun SearchScreen(
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
+                        .padding(horizontal = 16.dp)
                         .height(2.dp),
                 )
             } else if (refineError != null && results != null) {
@@ -286,7 +326,7 @@ fun SearchScreen(
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -313,15 +353,18 @@ fun SearchScreen(
         }
 
         if (query.isBlank()) {
+            val uniqueHistory = remember(history) {
+                history.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(6)
+            }
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 28.dp + miniPlayerBottom),
             ) {
-                if (history.isNotEmpty()) {
+                if (uniqueHistory.isNotEmpty()) {
                     item {
                         SectionHeader(
                             title = "Недавние запросы",
-                            modifier = Modifier.padding(horizontal = 20.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp),
                             action = "Очистить",
                             onAction = {
                                 scope.launch {
@@ -337,56 +380,73 @@ fun SearchScreen(
                             },
                         )
                     }
-                    items(history.take(6), key = { "hist:$it" }, contentType = { "history" }) { q ->
-                        Row(
+                    itemsIndexedUnique(
+                        items = uniqueHistory,
+                        key = { _, q -> "hist:$q" },
+                        contentType = { _, _ -> "history" },
+                    ) { index, q ->
+                        Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    query = q
-                                    focusManager.clearFocus()
-                                }
-                                .padding(horizontal = 20.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .padding(horizontal = 16.dp, vertical = 1.dp),
+                            shape = groupedItemShape(index, uniqueHistory.size),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            onClick = {
+                                query = q
+                                focusManager.clearFocus()
+                            },
                         ) {
-                            Icon(
-                                Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(q, style = MaterialTheme.typography.bodyLarge)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = q,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
                 if (genres.isNotEmpty()) {
-                    item { SectionHeader("Жанры", modifier = Modifier.padding(horizontal = 20.dp)) }
+                    item { SectionHeader("Жанры", modifier = Modifier.padding(horizontal = 16.dp)) }
                     item {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
                         ) {
-                            items(genres.take(12), key = { it.id }, contentType = { "genre" }) { genre ->
-                                FilterChip(
+                            itemsUnique(genres.take(12), key = { it.id }, contentType = { "genre" }) { genre ->
+                                ExpressiveTonalPill(
+                                    label = genre.name,
                                     selected = false,
                                     onClick = {
                                         query = genre.name
                                         focusManager.clearFocus()
                                     },
-                                    label = { Text(genre.name) },
                                 )
                             }
                         }
                     }
                 }
                 if (topArtists.isNotEmpty()) {
-                    item { SectionHeader("Популярные артисты", modifier = Modifier.padding(horizontal = 20.dp)) }
+                    item { SectionHeader("Популярные артисты", modifier = Modifier.padding(horizontal = 16.dp)) }
                     item {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
                         ) {
-                            items(topArtists, key = { it.id }, contentType = { "artist" }) { artist ->
+                            itemsUnique(topArtists, key = { it.id }, contentType = { "artist" }) { artist ->
                                 ArtistCard(
                                     artist = artist,
                                     api = app.api,
@@ -431,7 +491,7 @@ fun SearchScreen(
                             contentPadding = PaddingValues(bottom = 28.dp + miniPlayerBottom),
                         ) {
                             item {
-                                Box(Modifier.padding(horizontal = 20.dp)) {
+                                Box(Modifier.padding(horizontal = 16.dp)) {
                                     TopResult(resultData.top, app, onOpenCollection)
                                 }
                             }
@@ -449,13 +509,14 @@ fun SearchScreen(
                                 top?.type == "playlist" && it.id == top.playlist?.id
                             }
                             if (tracks.isNotEmpty()) {
-                                item { SectionHeader("Треки", modifier = Modifier.padding(horizontal = 20.dp)) }
-                                itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+                                item { SectionHeader("Треки", modifier = Modifier.padding(horizontal = 16.dp)) }
+                                itemsIndexedUnique(tracks, key = { _, track -> track.id }) { index, track ->
                                     TrackRow(
                                         track = track,
                                         api = app.api,
                                         liked = app.reactions.isLiked(track.id, track.isLiked, likedOverrides),
                                         isCurrent = track.id == currentRemoteId,
+                                        groupedShape = groupedItemShape(index, tracks.size),
                                         onClick = {
                                             focusManager.clearFocus()
                                             app.player.playQueue(tracks.map { it.toUi(app.api) }, index, surface = "search")
@@ -469,24 +530,24 @@ fun SearchScreen(
                                         onArtistClick = {
                                             track.primaryArtistId()?.let { onOpenCollection("artist", it) }
                                         },
-                                        modifier = Modifier.animateItem().padding(horizontal = 20.dp),
+                                        modifier = Modifier.animateItem().padding(horizontal = 16.dp),
                                     )
                                 }
                             }
                             if (albums.isNotEmpty()) {
                                 item {
-                                    SectionHeader("Альбомы", modifier = Modifier.padding(horizontal = 20.dp))
+                                    SectionHeader("Альбомы", modifier = Modifier.padding(horizontal = 16.dp))
                                 }
                                 item {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 20.dp),
+                                        modifier = Modifier.padding(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         listOf("all" to "Все", "album" to "Альбомы", "single" to "Синглы и EP").forEach { (key, label) ->
-                                            FilterChip(
+                                            ExpressiveTonalPill(
+                                                label = label,
                                                 selected = albumFilter == key,
                                                 onClick = { albumFilter = key },
-                                                label = { Text(label) },
                                             )
                                         }
                                     }
@@ -502,16 +563,16 @@ fun SearchScreen(
                                             text = "В этой категории ничего нет",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                         )
                                     }
                                 } else {
                                     item {
                                         LazyRow(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            contentPadding = PaddingValues(horizontal = 20.dp),
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
                                         ) {
-                                            items(filteredAlbums, key = { it.id }, contentType = { "album" }) { album ->
+                                            itemsUnique(filteredAlbums, key = { it.id }, contentType = { "album" }) { album ->
                                                 AlbumCard(
                                                     album = album,
                                                     api = app.api,
@@ -526,13 +587,13 @@ fun SearchScreen(
                                 }
                             }
                             if (playlists.isNotEmpty()) {
-                                item { SectionHeader("Плейлисты", modifier = Modifier.padding(horizontal = 20.dp)) }
+                                item { SectionHeader("Плейлисты", modifier = Modifier.padding(horizontal = 16.dp)) }
                                 item {
                                     LazyRow(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
                                     ) {
-                                        items(playlists, key = { it.id }, contentType = { "playlist" }) { playlist ->
+                                        itemsUnique(playlists, key = { it.id }, contentType = { "playlist" }) { playlist ->
                                             PlaylistCard(
                                                 playlist = playlist,
                                                 api = app.api,
@@ -543,13 +604,13 @@ fun SearchScreen(
                                 }
                             }
                             if (artists.isNotEmpty()) {
-                                item { SectionHeader("Артисты", modifier = Modifier.padding(horizontal = 20.dp)) }
+                                item { SectionHeader("Артисты", modifier = Modifier.padding(horizontal = 16.dp)) }
                                 item {
                                     LazyRow(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
                                     ) {
-                                        items(artists, key = { it.id }, contentType = { "artist" }) { artist ->
+                                        itemsUnique(artists, key = { it.id }, contentType = { "artist" }) { artist ->
                                             ArtistCard(
                                                 artist = artist,
                                                 api = app.api,

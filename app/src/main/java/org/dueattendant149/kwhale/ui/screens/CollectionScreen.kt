@@ -53,7 +53,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -93,6 +95,7 @@ import org.dueattendant149.kwhale.data.ContentCache
 import org.dueattendant149.kwhale.data.filterAndSortLibraryTracks
 import org.dueattendant149.kwhale.data.toUi
 import org.dueattendant149.kwhale.design.KwhalePlural
+import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.download.Downloads
 import org.dueattendant149.kwhale.download.TrackDownloadStatus
@@ -106,7 +109,12 @@ import org.dueattendant149.kwhale.ui.components.AlbumCard
 import org.dueattendant149.kwhale.ui.components.BlurredCoverBackground
 import org.dueattendant149.kwhale.ui.components.CoverArt
 import org.dueattendant149.kwhale.ui.components.ErrorState
+import org.dueattendant149.kwhale.ui.components.ExpressiveDialogShape
+import org.dueattendant149.kwhale.ui.components.ExpressiveModalBottomSheet
+import org.dueattendant149.kwhale.ui.components.ExpressiveSettingsRow
+import org.dueattendant149.kwhale.ui.components.ExpressiveTonalTextField
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
+import org.dueattendant149.kwhale.ui.components.readableNetworkError
 import org.dueattendant149.kwhale.ui.components.SectionHeader
 import org.dueattendant149.kwhale.ui.components.ShimmerBox
 import org.dueattendant149.kwhale.ui.components.TrackRow
@@ -114,10 +122,13 @@ import org.dueattendant149.kwhale.ui.components.TrackRowSkeleton
 import org.dueattendant149.kwhale.ui.components.isSingleLike
 import org.dueattendant149.kwhale.ui.components.primaryArtistId
 import org.dueattendant149.kwhale.ui.components.artistLine
+import org.dueattendant149.kwhale.ui.components.groupedItemShape
 import org.dueattendant149.kwhale.ui.components.imageUrl
+import org.dueattendant149.kwhale.ui.components.itemsIndexedUnique
+import org.dueattendant149.kwhale.ui.components.itemsUnique
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CollectionScreen(
     app: KwhaleApp,
@@ -311,7 +322,7 @@ fun CollectionScreen(
             )
         }.onFailure {
             if (cached == null && tracks.isEmpty()) {
-                error = it.message ?: "Ошибка сети"
+                error = readableNetworkError(it)
             } else if (reload > 0) {
                 snackbarHost?.showSnackbar("Не удалось обновить коллекцию")
             }
@@ -605,7 +616,7 @@ fun CollectionScreen(
                         bottom = 28.dp + miniPlayerBottom,
                     ),
                 ) {
-                    itemsIndexed(draftTracks, key = { _, t -> t.id }) { index, track ->
+                    itemsIndexedUnique(draftTracks, key = { _, t -> t.id }) { index, track ->
                         PlaylistEditTrackRow(
                             track = track,
                             api = app.api,
@@ -648,10 +659,10 @@ fun CollectionScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 20.dp,
-                        end = 20.dp,
+                        start = 16.dp,
+                        end = 16.dp,
                         top = 8.dp,
-                        bottom = 28.dp + miniPlayerBottom,
+                        bottom = 32.dp + miniPlayerBottom,
                     ),
                 ) {
                     item(contentType = "block") {
@@ -661,16 +672,17 @@ fun CollectionScreen(
                         ) {
                             CoverArt(
                                 imageUrl = cover,
-                                modifier = Modifier.size(if (kind == "artist") 220.dp else 180.dp),
-                                shape = RoundedCornerShape(if (kind == "artist") 28.dp else 16.dp),
+                                modifier = Modifier.size(if (kind == "artist") 156.dp else 168.dp),
+                                shape = RoundedCornerShape(if (kind == "artist") 28.dp else 20.dp),
                                 iconSize = 44,
+                                decodeSizeDp = 240.dp,
                                 seed = title,
                                 titleText = if (kind == "playlist") title else null,
                             )
                             Spacer(Modifier.height(14.dp))
                             Text(
                                 text = title,
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = MaterialTheme.typography.headlineMediumEmphasized,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -678,7 +690,7 @@ fun CollectionScreen(
                             if (subtitle.isNotBlank()) {
                                 Text(
                                     text = subtitle,
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     textAlign = TextAlign.Center,
                                     maxLines = 1,
@@ -688,7 +700,7 @@ fun CollectionScreen(
                             if (meta.isNotBlank()) {
                                 Text(
                                     text = meta,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
                                 )
@@ -705,6 +717,91 @@ fun CollectionScreen(
                             )
                         }
                     }
+                    // Single unified M3 Expressive action bar: Listen + Shuffle + compact tonal icons.
+                    item(contentType = "block") {
+                        val saved = if (kind == "playlist") isFollowed else isFavorite
+                        val collectionSurface = when (kind) {
+                            "album" -> "album"
+                            "artist" -> "artist"
+                            "playlist" -> "playlist"
+                            else -> "library"
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (tracks.isNotEmpty()) {
+                                        app.player.playQueue(
+                                            tracks.map { it.toUi(app.api) },
+                                            0,
+                                            surface = collectionSurface,
+                                        )
+                                    }
+                                },
+                                enabled = tracks.isNotEmpty(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1.35f),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Слушать", maxLines = 1, softWrap = false)
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    if (tracks.isNotEmpty()) {
+                                        app.player.playQueue(
+                                            tracks = tracks.map { it.toUi(app.api) },
+                                            startIndex = -1,
+                                            surface = collectionSurface,
+                                            shuffleOverride = true,
+                                        )
+                                    }
+                                },
+                                enabled = tracks.isNotEmpty(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Микс", maxLines = 1, softWrap = false)
+                            }
+                            if (kind == "playlist" && isOwned) {
+                                FilledTonalIconButton(
+                                    onClick = { showAddTracks = true },
+                                    enabled = !actionBusy,
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Добавить треки")
+                                }
+                            } else {
+                                FilledTonalIconButton(
+                                    onClick = { toggleSaved() },
+                                    enabled = !actionBusy,
+                                ) {
+                                    Icon(
+                                        imageVector = if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        contentDescription = if (saved) "Добавлено" else "Добавить",
+                                        tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            }
+                            if (kind != "artist") {
+                                FilledTonalIconButton(
+                                    onClick = { showDownloadSheet = true },
+                                    enabled = !actionBusy && tracks.isNotEmpty(),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Download,
+                                        contentDescription = if (offlineActiveCount > 0) "Загрузка ($offlineActiveCount)" else "Скачать",
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
                     latestRelease?.let { release ->
                         item(contentType = "header") { SectionHeader("Последний релиз") }
                         item(contentType = "card") {
@@ -713,47 +810,6 @@ fun CollectionScreen(
                                 app = app,
                                 onClick = { onOpenCollection("album", release.id) },
                             )
-                        }
-                    }
-                    item(contentType = "block") {
-                        val saved = if (kind == "playlist") isFollowed else isFavorite
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            if (kind == "playlist" && isOwned) {
-                                ActionItem(
-                                    icon = Icons.Rounded.Add,
-                                    label = "Добавить треки",
-                                    enabled = !actionBusy,
-                                    onClick = { showAddTracks = true },
-                                )
-                            } else {
-                                ActionItem(
-                                    icon = if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    label = if (saved) "Добавлено" else "Добавить",
-                                    enabled = !actionBusy,
-                                    onClick = { toggleSaved() },
-                                )
-                            }
-                            if (kind != "artist") {
-                                ActionItem(
-                                    icon = Icons.Rounded.Download,
-                                    label = if (offlineActiveCount > 0) "Загрузка ($offlineActiveCount)" else "Скачать",
-                                    enabled = !actionBusy && tracks.isNotEmpty(),
-                                    onClick = { showDownloadSheet = true },
-                                )
-                            }
-                            if (kind == "album" || kind == "artist") {
-                                ActionItem(
-                                    icon = Icons.Rounded.Share,
-                                    label = "Поделиться",
-                                    enabled = title.isNotBlank() && !actionBusy,
-                                    onClick = { triggerCollectionShare() },
-                                )
-                            }
                         }
                     }
                     if (kind != "artist" && tracks.isNotEmpty() && (offlineDownloadedCount > 0 || offlineActiveCount > 0)) {
@@ -783,56 +839,6 @@ fun CollectionScreen(
                             }
                         }
                     }
-                    item(contentType = "block") {
-                        val collectionSurface = when (kind) {
-                            "album" -> "album"
-                            "artist" -> "artist"
-                            "playlist" -> "playlist"
-                            else -> "library"
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Button(
-                                onClick = {
-                                    if (tracks.isNotEmpty()) {
-                                        app.player.playQueue(
-                                            tracks.map { it.toUi(app.api) },
-                                            0,
-                                            surface = collectionSurface,
-                                        )
-                                    }
-                                },
-                                enabled = tracks.isNotEmpty(),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Слушать", maxLines = 1, softWrap = false)
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    if (tracks.isNotEmpty()) {
-                                        app.player.playQueue(
-                                            tracks = tracks.map { it.toUi(app.api) },
-                                            startIndex = -1,
-                                            surface = collectionSurface,
-                                            shuffleOverride = true,
-                                        )
-                                    }
-                                },
-                                enabled = tracks.isNotEmpty(),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Перемешать", maxLines = 1, softWrap = false)
-                            }
-                        }
-                    }
                     item(contentType = "header") {
                         SectionHeader(
                             title = if (kind == "artist") "Популярные треки" else "Треки",
@@ -844,7 +850,7 @@ fun CollectionScreen(
                             },
                         )
                     }
-                    itemsIndexed(displayTracks, key = { index, track -> "${track.id}:$index" }) { index, track ->
+                    itemsIndexedUnique(displayTracks, key = { index, track -> "${track.id}:$index" }) { index, track ->
                         val isLiked = app.reactions.isLiked(track.id, track.isLiked, likedOverrides)
                         val collectionSurface = when (kind) {
                             "album" -> "album"
@@ -852,11 +858,15 @@ fun CollectionScreen(
                             "playlist" -> "playlist"
                             else -> "library"
                         }
+                        val isCurrent = playerState.current?.remoteId == track.id
                         TrackRow(
                             track = track,
                             api = app.api,
                             liked = isLiked,
-                            isCurrent = playerState.current?.remoteId == track.id,
+                            isCurrent = isCurrent,
+                            isPlaying = isCurrent && playerState.isPlaying,
+                            showCover = kind != "album",
+                            groupedShape = groupedItemShape(index, displayTracks.size),
                             onClick = {
                                 app.player.playQueue(
                                     tracks.map { it.toUi(app.api) },
@@ -874,7 +884,7 @@ fun CollectionScreen(
                                 app.cache.invalidateCollection(kind, collectionId)
                             },
                             onOverflow = { onTrackMenu(track) },
-                            number = index + 1,
+                            number = if (kind == "album") index + 1 else null,
                             modifier = Modifier.animateItem(),
                             onArtistClick = {
                                 track.primaryArtistId()
@@ -901,7 +911,7 @@ fun CollectionScreen(
                             }
                             if (fullAlbums.isNotEmpty()) {
                                 val albumRows = fullAlbums.take(previewLimit).chunked(gridCols)
-                                items(albumRows, key = { row -> "alb:${row.first().id}" }) { rowAlbums ->
+                                itemsUnique(albumRows, key = { row -> "alb:${row.first().id}" }) { rowAlbums ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -942,7 +952,7 @@ fun CollectionScreen(
                                 )
                             }
                             val singleRows = singlesAndEps.take(previewLimit).chunked(gridCols)
-                            items(singleRows, key = { row -> "sng:${row.first().id}" }) { rowSingles ->
+                            itemsUnique(singleRows, key = { row -> "sng:${row.first().id}" }) { rowSingles ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -979,51 +989,46 @@ fun CollectionScreen(
     }
 
     if (showDownloadSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showDownloadSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { showDownloadSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = KwhaleSpacing.gutter)
                     .padding(bottom = 28.dp),
             ) {
                 Text(
                     text = "Куда скачать?",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    modifier = Modifier.padding(bottom = 12.dp),
                 )
                 val pendingOffline = (tracks.size - offlineDownloadedCount - offlineActiveCount).coerceAtLeast(0)
-                ListItem(
-                    headlineContent = { Text("На устройство (офлайн)") },
-                    supportingContent = {
-                        Text(
-                            when {
-                                tracks.isEmpty() -> "В коллекции нет треков"
-                                offlineDownloadedCount >= tracks.size -> "Все ${tracks.size} уже скачаны"
-                                offlineActiveCount > 0 -> "Скачано $offlineDownloadedCount из ${tracks.size} · в очереди $offlineActiveCount"
-                                else -> "Скачано $offlineDownloadedCount из ${tracks.size} · осталось $pendingOffline"
-                            },
-                        )
+                val showRemoveOption = offlineDownloadedCount > 0 || offlineActiveCount > 0
+                val rowCount = if (showRemoveOption) 3 else 2
+                ExpressiveSettingsRow(
+                    title = "На устройство (офлайн)",
+                    subtitle = when {
+                        tracks.isEmpty() -> "В коллекции нет треков"
+                        offlineDownloadedCount >= tracks.size -> "Все ${tracks.size} уже скачаны"
+                        offlineActiveCount > 0 -> "Скачано $offlineDownloadedCount из ${tracks.size} · в очереди $offlineActiveCount"
+                        else -> "Скачано $offlineDownloadedCount из ${tracks.size} · осталось $pendingOffline"
                     },
-                    leadingContent = {
-                        Icon(Icons.Rounded.DownloadForOffline, contentDescription = null)
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable {
+                    icon = Icons.Rounded.DownloadForOffline,
+                    shape = groupedItemShape(0, rowCount),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    onClick = {
                         showDownloadSheet = false
                         downloadAllToDevice()
                     },
                 )
-                if (offlineDownloadedCount > 0 || offlineActiveCount > 0) {
-                    ListItem(
-                        headlineContent = { Text("Удалить скачанное с устройства") },
-                        supportingContent = { Text("Освободить место (${KwhalePlural.tracks(offlineDownloadedCount)})") },
-                        leadingContent = {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.clickable {
+                if (showRemoveOption) {
+                    ExpressiveSettingsRow(
+                        title = "Удалить скачанное с устройства",
+                        subtitle = "Освободить место (${KwhalePlural.tracks(offlineDownloadedCount)})",
+                        icon = Icons.Rounded.DeleteOutline,
+                        destructive = true,
+                        shape = groupedItemShape(1, rowCount),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        onClick = {
                             showDownloadSheet = false
                             tracks.forEach { t ->
                                 Downloads.cancel(context, t.id)
@@ -1035,16 +1040,13 @@ fun CollectionScreen(
                         },
                     )
                 }
-                ListItem(
-                    headlineContent = { Text("На сервер (в библиотеку)") },
-                    supportingContent = {
-                        Text("Добавить все треки в вашу медиатеку на сервере")
-                    },
-                    leadingContent = {
-                        Icon(Icons.Rounded.CloudDownload, contentDescription = null)
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable {
+                ExpressiveSettingsRow(
+                    title = "На сервер (в библиотеку)",
+                    subtitle = "Добавить все треки в вашу медиатеку на сервере",
+                    icon = Icons.Rounded.CloudDownload,
+                    shape = groupedItemShape(rowCount - 1, rowCount),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    onClick = {
                         showDownloadSheet = false
                         downloadAllToServer()
                     },
@@ -1075,10 +1077,12 @@ fun CollectionScreen(
     if (showRename) {
         AlertDialog(
             onDismissRequest = { if (!renameBusy) showRename = false },
-            title = { Text("Переименовать плейлист") },
+            shape = ExpressiveDialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Переименовать плейлист", style = MaterialTheme.typography.headlineSmallEmphasized) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    ExpressiveTonalTextField(
                         value = renameText,
                         onValueChange = {
                             renameText = it
@@ -1087,7 +1091,8 @@ fun CollectionScreen(
                         singleLine = true,
                         enabled = !renameBusy,
                         isError = renameError != null,
-                        label = { Text("Название") },
+                        label = "Название",
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     )
                     renameError?.let { msg ->
                         Text(
@@ -1099,11 +1104,12 @@ fun CollectionScreen(
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
+                    shape = CircleShape,
                     enabled = !renameBusy && renameText.trim().isNotEmpty(),
                     onClick = {
                         val trimmed = renameText.trim()
-                        if (trimmed.isEmpty()) return@TextButton
+                        if (trimmed.isEmpty()) return@Button
                         renameBusy = true
                         renameError = null
                         scope.launch {
@@ -1116,14 +1122,18 @@ fun CollectionScreen(
                                 app.cache.invalidateCollections()
                                 reload++
                             }.onFailure { err ->
-                                renameError = err.message ?: "Не удалось переименовать плейлист"
+                                renameError = readableNetworkError(err, "Не удалось переименовать плейлист")
                             }
                             renameBusy = false
                         }
                     },
                 ) {
                     if (renameBusy) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
                     } else {
                         Text("Сохранить")
                     }
@@ -1141,7 +1151,9 @@ fun CollectionScreen(
     if (showDelete) {
         AlertDialog(
             onDismissRequest = { if (!deleteBusy) showDelete = false },
-            title = { Text("Удалить плейлист?") },
+            shape = ExpressiveDialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Удалить плейлист?", style = MaterialTheme.typography.headlineSmallEmphasized) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Плейлист будет удалён безвозвратно.")
@@ -1155,7 +1167,12 @@ fun CollectionScreen(
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
+                    shape = CircleShape,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
                     enabled = !deleteBusy,
                     onClick = {
                         deleteBusy = true
@@ -1169,16 +1186,20 @@ fun CollectionScreen(
                                     onBack()
                                 }
                                 .onFailure { err ->
-                                    deleteError = err.message ?: "Не удалось удалить плейлист"
+                                    deleteError = readableNetworkError(err, "Не удалось удалить плейлист")
                                 }
                             deleteBusy = false
                         }
                     },
                 ) {
                     if (deleteBusy) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onError,
+                        )
                     } else {
-                        Text("Удалить", color = MaterialTheme.colorScheme.error)
+                        Text("Удалить")
                     }
                 }
             },

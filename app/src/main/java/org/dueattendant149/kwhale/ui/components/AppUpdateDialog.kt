@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -42,6 +43,8 @@ fun AppUpdateDialog(updater: AppUpdater, currentVersionName: String) {
     when (val s = state) {
         is AppUpdater.State.Available -> AlertDialog(
             onDismissRequest = { updater.dismiss() },
+            shape = ExpressiveDialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
             title = { Text("Доступно обновление ${s.release.versionName}") },
             text = {
@@ -63,9 +66,12 @@ fun AppUpdateDialog(updater: AppUpdater, currentVersionName: String) {
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    activity?.let { updater.download(s.release, it) }
-                }) { Text("Обновить") }
+                Button(
+                    shape = CircleShape,
+                    onClick = {
+                        activity?.let { updater.download(s.release, it) }
+                    },
+                ) { Text("Обновить") }
             },
             dismissButton = {
                 TextButton(onClick = { updater.dismiss() }) { Text("Позже") }
@@ -74,6 +80,8 @@ fun AppUpdateDialog(updater: AppUpdater, currentVersionName: String) {
 
         is AppUpdater.State.Downloading -> AlertDialog(
             onDismissRequest = {},
+            shape = ExpressiveDialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Скачиваем обновление…") },
             text = {
                 Column {
@@ -113,6 +121,8 @@ fun AppUpdateDialog(updater: AppUpdater, currentVersionName: String) {
 
         is AppUpdater.State.Checking -> AlertDialog(
             onDismissRequest = {},
+            shape = ExpressiveDialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Проверяем обновления…") },
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -126,19 +136,23 @@ fun AppUpdateDialog(updater: AppUpdater, currentVersionName: String) {
 
         is AppUpdater.State.Failed -> AlertDialog(
             onDismissRequest = { updater.dismiss() },
+            shape = ExpressiveDialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Обновление недоступно") },
             text = { Text(s.message) },
             confirmButton = {
-                TextButton(onClick = { updater.dismiss() }) { Text("Закрыть") }
+                Button(shape = CircleShape, onClick = { updater.dismiss() }) { Text("Закрыть") }
             },
         )
 
         is AppUpdater.State.UpToDate -> AlertDialog(
             onDismissRequest = { updater.dismiss() },
+            shape = ExpressiveDialogShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("У вас последняя версия") },
             text = { Text("Версия $currentVersionName — новее нет.") },
             confirmButton = {
-                TextButton(onClick = { updater.dismiss() }) { Text("Отлично") }
+                Button(shape = CircleShape, onClick = { updater.dismiss() }) { Text("Отлично") }
             },
         )
 
