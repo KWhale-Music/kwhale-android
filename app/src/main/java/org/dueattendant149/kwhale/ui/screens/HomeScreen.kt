@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -134,6 +136,11 @@ fun HomeScreen(
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val isDark = !MaterialTheme.colorScheme.surface.isLightColor()
+    val dailyCoverKey = remember {
+        java.util.Calendar.getInstance().let {
+            "${it.get(java.util.Calendar.YEAR)}-${it.get(java.util.Calendar.DAY_OF_YEAR)}"
+        }
+    }
 
     LaunchedEffect(reload) {
         if (reload == 0 && home != null && app.cache.isFresh(ContentCache.HOME, 180_000)) {
@@ -406,7 +413,7 @@ fun HomeScreen(
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = "Собери плейлист под настроение",
+                                    text = "ИИ-плейлист",
                                     style = MaterialTheme.typography.titleMediumEmphasized,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -414,11 +421,10 @@ fun HomeScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "ИИ-волна · настроение, жанр или ситуация",
+                                    text = "Опиши настроение, жанр или повод",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    maxLines = 2,
                                 )
                             }
                         }
@@ -543,7 +549,7 @@ fun HomeScreen(
                             ) {
                                 Box(Modifier.fillMaxSize()) {
                                     ProceduralCoverArt(
-                                        seed = "${mix.id}:${mix.title}",
+                                        seed = "${mix.id}:${mix.title}:$dailyCoverKey",
                                         dark = true,
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -554,40 +560,18 @@ fun HomeScreen(
                                                 Brush.verticalGradient(
                                                     colorStops = arrayOf(
                                                         0.0f to Color.Transparent,
-                                                        0.36f to Color.Black.copy(alpha = 0.08f),
-                                                        1.0f to Color.Black.copy(alpha = 0.78f),
+                                                        0.38f to Color.Black.copy(alpha = 0.12f),
+                                                        1.0f to Color.Black.copy(alpha = 0.82f),
                                                     ),
                                                 ),
                                             ),
                                     )
-                                    Column(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(start = 14.dp, end = 48.dp, bottom = 14.dp),
-                                    ) {
-                                        Text(
-                                            text = mix.title,
-                                            style = MaterialTheme.typography.titleMediumEmphasized,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = mix.subtitle ?: KwhalePlural.tracks(mix.trackCount),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.85f),
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
                                     Surface(
                                         shape = CircleShape,
                                         color = Color.White,
                                         contentColor = Color(0xFF141414),
                                         modifier = Modifier
-                                            .align(Alignment.BottomEnd)
+                                            .align(Alignment.TopEnd)
                                             .padding(12.dp)
                                             .size(36.dp),
                                     ) {
@@ -605,6 +589,29 @@ fun HomeScreen(
                                                 )
                                             }
                                         }
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                                    ) {
+                                        Text(
+                                            text = mix.title,
+                                            style = MaterialTheme.typography.titleMediumEmphasized,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = mix.subtitle ?: KwhalePlural.tracks(mix.trackCount),
+                                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                                            color = Color.White.copy(alpha = 0.88f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                 }
                             }
@@ -713,9 +720,9 @@ fun HomeScreen(
             )
             sections.filterNot { it.id in homeDuplicates }.forEach { section ->
                 when (section.id) {
-                    // Recent Variant A: compact 2x3 Quick Picks grid
+                    // Recent Variant A: compact 2x2 Quick Picks grid
                     "recent" -> {
-                        val recentTracks = section.items.mapNotNull { it.track }.take(6)
+                        val recentTracks = section.items.mapNotNull { it.track }.take(4)
                         if (recentTracks.isNotEmpty()) {
                             item(contentType = "header") {
                                 SectionHeader("Недавно играли", action = "Все", onAction = { onSeeAll("recent") })
@@ -761,13 +768,13 @@ fun HomeScreen(
                                                             },
                                                             onLongClick = { onTrackMenu(track) },
                                                         )
-                                                        .padding(6.dp),
+                                                        .padding(horizontal = 8.dp, vertical = 7.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                                                 ) {
                                                     CoverArt(
                                                         imageUrl = track.imageUrl(app.api, size = "sm"),
-                                                        modifier = Modifier.size(44.dp),
+                                                        modifier = Modifier.size(42.dp),
                                                         shape = RoundedCornerShape(10.dp),
                                                         iconSize = 18,
                                                         decodeSizeDp = 64.dp,
@@ -867,6 +874,11 @@ private data class MoodBadgeStyle(
 private fun moodBadgeStyle(mix: Mix, dark: Boolean): MoodBadgeStyle {
     val key = "${mix.id} ${mix.title}".lowercase()
     return when {
+        "вечеринк" in key || "party" in key -> MoodBadgeStyle(
+            icon = Icons.Rounded.Celebration,
+            bg = if (dark) Color(0xFF561634) else Color(0xFFFFD6E6),
+            fg = if (dark) Color(0xFFFFB0D0) else Color(0xFF7D0F44),
+        )
         "утр" in key || "morning" in key || "бодр" in key -> MoodBadgeStyle(
             icon = Icons.Rounded.WbSunny,
             bg = if (dark) Color(0xFF4F3412) else Color(0xFFFFE6C7),
@@ -877,10 +889,15 @@ private fun moodBadgeStyle(mix: Mix, dark: Boolean): MoodBadgeStyle {
             bg = if (dark) Color(0xFF153852) else Color(0xFFD6ECFF),
             fg = if (dark) Color(0xFFAAD8FF) else Color(0xFF003865),
         )
-        "вечер" in key || "ноч" in key || "sleep" in key || "спокой" in key || "chill" in key -> MoodBadgeStyle(
+        "вечер" in key || "evening" in key -> MoodBadgeStyle(
+            icon = Icons.Rounded.WbTwilight,
+            bg = if (dark) Color(0xFF4A2B16) else Color(0xFFFFDEC2),
+            fg = if (dark) Color(0xFFFFCFA8) else Color(0xFF5D2E08),
+        )
+        "ноч" in key || "night" in key || "sleep" in key || "спокой" in key || "chill" in key -> MoodBadgeStyle(
             icon = Icons.Rounded.NightsStay,
-            bg = if (dark) Color(0xFF2E2252) else Color(0xFFE3DCFF),
-            fg = if (dark) Color(0xFFD2C4FF) else Color(0xFF2C1B63),
+            bg = if (dark) Color(0xFF282152) else Color(0xFFE0DCFF),
+            fg = if (dark) Color(0xFFCFC6FF) else Color(0xFF291C66),
         )
         "драйв" in key || "энерг" in key || "тренир" in key || "gym" in key || "workout" in key -> MoodBadgeStyle(
             icon = Icons.Rounded.Bolt,

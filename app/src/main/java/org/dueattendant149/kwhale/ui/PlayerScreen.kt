@@ -70,13 +70,17 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.app.Activity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,7 +99,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
-import org.dueattendant149.kwhale.design.isLightColor
 import org.dueattendant149.kwhale.design.KwhaleLoadingIndicator
 import org.dueattendant149.kwhale.design.KwhaleMotion
 import org.dueattendant149.kwhale.design.KwhaleSpacing
@@ -141,12 +144,24 @@ fun PlayerScreen(
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
 
-    val isDark = !MaterialTheme.colorScheme.surface.isLightColor()
     val palette = rememberPlayerPalette(
         imageUrl = track.coverUrl,
         fallbackSeed = track.title,
-        dark = isDark,
     )
+
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val prevLightStatus = controller?.isAppearanceLightStatusBars
+        val prevLightNav = controller?.isAppearanceLightNavigationBars
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
+        onDispose {
+            if (prevLightStatus != null) controller.isAppearanceLightStatusBars = prevLightStatus
+            if (prevLightNav != null) controller.isAppearanceLightNavigationBars = prevLightNav
+        }
+    }
 
     val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
     val dislikedOverrides by app.reactions.dislikedOverrides.collectAsStateWithLifecycle()
@@ -397,7 +412,7 @@ fun PlayerScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = listOfNotNull(shown.artist, shown.album?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                        text = shown.artist,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                         color = palette.onBackgroundMuted,
                         maxLines = 1,
@@ -420,11 +435,12 @@ fun PlayerScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .width(46.dp)
+                        .height(44.dp)
                         .clip(
                             RoundedCornerShape(
-                                topStart = 21.dp,
-                                bottomStart = 21.dp,
+                                topStart = 22.dp,
+                                bottomStart = 22.dp,
                                 topEnd = 8.dp,
                                 bottomEnd = 8.dp,
                             ),
@@ -450,19 +466,20 @@ fun PlayerScreen(
                         imageVector = if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
                         contentDescription = "Скрыть из рекомендаций",
                         tint = dislikeTint,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .width(46.dp)
+                        .height(44.dp)
                         .clip(
                             RoundedCornerShape(
                                 topStart = 8.dp,
                                 bottomStart = 8.dp,
-                                topEnd = 21.dp,
-                                bottomEnd = 21.dp,
+                                topEnd = 22.dp,
+                                bottomEnd = 22.dp,
                             ),
                         )
                         .background(likeBg)
@@ -486,7 +503,7 @@ fun PlayerScreen(
                         contentDescription = if (liked) "Убрать из моей музыки" else "В мою музыку",
                         tint = likeTint,
                         modifier = Modifier
-                            .size(21.dp)
+                            .size(22.dp)
                             .graphicsLayer {
                                 val s = likedAnim.value
                                 scaleX = s
@@ -532,9 +549,9 @@ fun PlayerScreen(
             }
         }
 
-        Spacer(Modifier.height(KwhaleSpacing.md))
+        Spacer(Modifier.height(14.dp))
 
-        // ── straight continuous pill scrubber (no wavy line, no quality badge) ──
+        // ── straight continuous pill scrubber with round thumb ball ────────
         PlayerSeekBar(
             trackId = track.id,
             positionFlow = app.player.position,
@@ -545,9 +562,9 @@ fun PlayerScreen(
             onSeek = app.player::seekTo,
         )
 
-        Spacer(Modifier.height(KwhaleSpacing.lg))
+        Spacer(Modifier.height(22.dp))
 
-        // ── Echo + Shuffle/Repeat 5-button transport ──────────────────────
+        // ── Echo + Shuffle/Repeat 5-button transport (commanding proportions) ──
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -555,7 +572,7 @@ fun PlayerScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(if (state.shuffle) palette.activeChipSurface else Color.Transparent)
                     .semantics(mergeDescendants = true) {
@@ -572,7 +589,7 @@ fun PlayerScreen(
                     Icons.Rounded.Shuffle,
                     contentDescription = "Перемешать",
                     tint = if (state.shuffle) palette.onActiveChipSurface else palette.onBackgroundMuted,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
 
@@ -580,14 +597,14 @@ fun PlayerScreen(
                 shape = RoundedCornerShape(22.dp),
                 color = palette.controlSurface,
                 contentColor = palette.onControlSurface,
-                modifier = Modifier.size(62.dp),
+                modifier = Modifier.width(68.dp).height(64.dp),
                 onClick = app.player::previous,
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         Icons.Rounded.SkipPrevious,
                         contentDescription = "Предыдущий",
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(30.dp),
                     )
                 }
             }
@@ -608,7 +625,7 @@ fun PlayerScreen(
 
             Box(
                 modifier = Modifier
-                    .size(80.dp)
+                    .size(88.dp)
                     .graphicsLayer {
                         val s = playScaleState.value
                         scaleX = s
@@ -634,7 +651,7 @@ fun PlayerScreen(
             ) {
                 if (state.isBuffering) {
                     KwhaleLoadingIndicator(
-                        size = 28.dp,
+                        size = 30.dp,
                         color = palette.onAccent,
                     )
                 } else {
@@ -649,7 +666,7 @@ fun PlayerScreen(
                             imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (playing) "Пауза" else "Играть",
                             tint = palette.onAccent,
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(36.dp),
                         )
                     }
                 }
@@ -659,14 +676,14 @@ fun PlayerScreen(
                 shape = RoundedCornerShape(22.dp),
                 color = palette.controlSurface,
                 contentColor = palette.onControlSurface,
-                modifier = Modifier.size(62.dp),
+                modifier = Modifier.width(68.dp).height(64.dp),
                 onClick = app.player::next,
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         Icons.Rounded.SkipNext,
                         contentDescription = "Следующий",
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(30.dp),
                     )
                 }
             }
@@ -678,7 +695,7 @@ fun PlayerScreen(
             }
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(
                         if (state.repeatMode != PlayerRepeatMode.OFF) palette.activeChipSurface
@@ -706,7 +723,7 @@ fun PlayerScreen(
                     } else {
                         palette.onBackgroundMuted
                     },
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
         }
@@ -715,15 +732,15 @@ fun PlayerScreen(
     @Composable
     fun PlayerSecondaryActionsRow() {
         val queueLabel = if (queueList.isNotEmpty()) "${activeQueueIndex + 1} / ${queueList.size}" else "Очередь"
-        val outerStartShape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 10.dp, bottomEnd = 10.dp)
+        val outerStartShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 10.dp, bottomEnd = 10.dp)
         val midShape = RoundedCornerShape(10.dp)
-        val outerEndShape = RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 22.dp, bottomEnd = 22.dp)
+        val outerEndShape = RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 24.dp, bottomEnd = 24.dp)
 
         // Flush 4-segment connected bottom utility strip (Rhythm)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(52.dp)
                 .padding(bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -736,19 +753,19 @@ fun PlayerScreen(
                     containerColor = palette.stripSurface,
                     contentColor = palette.onStripSurface,
                     onClick = onLyrics,
-                    modifier = Modifier.width(50.dp).fillMaxHeight(),
+                    modifier = Modifier.width(52.dp).fillMaxHeight(),
                 )
             }
             RhythmStripLabelSegment(
                 icon = if (censorshipReported) Icons.Rounded.Flag else Icons.Outlined.Flag,
-                label = if (censorshipReported) "Отправлено" else "Цензура",
+                label = if (censorshipReported) "В работе" else "Цензура",
                 shape = if (lyricsEnabled) midShape else outerStartShape,
                 containerColor = if (censorshipReported) palette.activeChipSurface else palette.stripSurface,
                 contentColor = if (censorshipReported) palette.onActiveChipSurface else palette.onStripSurface,
                 busy = censorshipBusy,
                 onClick = { censorshipSheetOpen = true },
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1.1f)
                     .fillMaxHeight()
                     .semantics {
                         stateDescription = if (censorshipReported) "Отправлено на пересмотр" else "Не отправлено"
@@ -763,7 +780,7 @@ fun PlayerScreen(
                 tabularNums = true,
                 onClick = onQueue,
                 modifier = Modifier
-                    .weight(1.3f)
+                    .weight(1.2f)
                     .fillMaxHeight(),
             )
             RhythmStripIconSegment(
@@ -793,7 +810,7 @@ fun PlayerScreen(
                             }
                     }
                 },
-                modifier = Modifier.width(50.dp).fillMaxHeight(),
+                modifier = Modifier.width(52.dp).fillMaxHeight(),
             )
         }
     }
@@ -842,9 +859,9 @@ fun PlayerScreen(
                     }
                 }
             } else {
-                val maxArtworkWidth = (boxMaxHeight * 0.45f)
-                    .coerceAtLeast(180.dp)
-                    .coerceAtMost((boxMaxWidth - KwhaleSpacing.gutter * 2).coerceAtLeast(180.dp))
+                val maxArtworkWidth = (boxMaxWidth - KwhaleSpacing.gutter * 2)
+                    .coerceAtLeast(220.dp)
+                    .coerceAtMost(boxMaxHeight * 0.48f)
                 val artworkHorizontalInset = ((boxMaxWidth - maxArtworkWidth) / 2f)
                     .coerceAtLeast(KwhaleSpacing.gutter)
                 Column(
@@ -857,36 +874,28 @@ fun PlayerScreen(
                             .fillMaxWidth()
                             .heightIn(min = boxMaxHeight)
                             .padding(bottom = KwhaleSpacing.xs),
-                        verticalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.SpaceEvenly,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Column(
+                        Box(Modifier.padding(horizontal = KwhaleSpacing.gutter)) {
+                            PlayerHeader()
+                        }
+                        PlayerArtworkCard(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalPadding = artworkHorizontalInset,
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = KwhaleSpacing.gutter),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(Modifier.padding(horizontal = KwhaleSpacing.gutter)) {
-                                PlayerHeader()
-                            }
-                            Spacer(Modifier.height(KwhaleSpacing.sm))
-                            PlayerArtworkCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalPadding = artworkHorizontalInset,
-                            )
-                            Spacer(Modifier.height(KwhaleSpacing.lg))
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = KwhaleSpacing.gutter),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                PlayerPrimaryControls()
-                            }
+                            PlayerPrimaryControls()
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = KwhaleSpacing.gutter)
-                                .padding(top = KwhaleSpacing.lg),
+                                .padding(horizontal = KwhaleSpacing.gutter),
                         ) {
                             PlayerSecondaryActionsRow()
                         }

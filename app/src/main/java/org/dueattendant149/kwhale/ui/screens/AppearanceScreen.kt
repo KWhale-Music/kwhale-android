@@ -135,20 +135,30 @@ fun AppearanceScreen(
                 )
             }
             item(contentType = "block") {
-                FlowRow(
+                Column(
                     modifier = Modifier.selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(KwhaleSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(KwhaleSpacing.xs),
                 ) {
-                    modes.forEach { (mode, label) ->
-                        ModeChip(
-                            label = label,
-                            selected = selectedMode == mode,
-                            onClick = {
-                                selectedMode = mode
-                                onChanged(mode, selectedAccent, dynamicColor)
-                            },
-                        )
+                    modes.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(KwhaleSpacing.xs),
+                        ) {
+                            pair.forEach { (mode, label) ->
+                                ModeChip(
+                                    label = label,
+                                    selected = selectedMode == mode,
+                                    onClick = {
+                                        selectedMode = mode
+                                        onChanged(mode, selectedAccent, dynamicColor)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
@@ -237,7 +247,12 @@ fun AppearanceScreen(
  * without borrowing the primary colour, which clashed with the accent list.
  */
 @Composable
-private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val container by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer
         else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -248,7 +263,7 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     else MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .clip(CircleShape)
             .selectable(
                 selected = selected,
@@ -260,23 +275,26 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Row(
             modifier = Modifier
-                .defaultMinSize(minHeight = 40.dp)
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 44.dp)
                 .padding(horizontal = KwhaleSpacing.md, vertical = KwhaleSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
         ) {
             if (selected) {
                 Icon(
                     Icons.Rounded.Check,
                     contentDescription = null,
                     tint = contentColor,
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(16.dp),
                 )
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(6.dp))
             }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 color = contentColor,
+                maxLines = 1,
             )
         }
     }

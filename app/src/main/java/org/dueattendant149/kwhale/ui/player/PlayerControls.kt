@@ -86,9 +86,9 @@ internal class CookieMorphShape(
         val cx = size.width / 2f
         val cy = size.height / 2f
         val p = morphProgress.coerceIn(0f, 1f)
-        val amp = p * 0.088f * minDim
+        val amp = p * 0.034f * minDim
         val baseR = 0.5f * minDim - amp
-        val steps = 144
+        val steps = 180
         val path = Path()
         for (i in 0 until steps) {
             val theta = (i.toDouble() / steps.toDouble()) * 2.0 * PI
@@ -230,9 +230,14 @@ internal fun PlayerSeekBar(
         MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
     }
     val trackHeightState = animateDpAsState(
-        targetValue = if (isDragging) 10.dp else 8.dp,
+        targetValue = if (isDragging) 6.dp else 5.dp,
         animationSpec = spatialSpec,
         label = "trackHeight",
+    )
+    val thumbRadiusState = animateDpAsState(
+        targetValue = if (isDragging) 9.dp else 7.dp,
+        animationSpec = spatialSpec,
+        label = "thumbRadius",
     )
 
     val displayedSec by remember(trackId, fallbackDurationMs) {
@@ -250,7 +255,7 @@ internal fun PlayerSeekBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(32.dp)
+                .height(36.dp)
                 .semantics {
                     contentDescription = "Позиция воспроизведения"
                     progressBarRangeInfo = ProgressBarRangeInfo(
@@ -301,26 +306,44 @@ internal fun PlayerSeekBar(
         ) {
             val h = trackHeightState.value.toPx()
             val top = (size.height - h) / 2f
+            val cy = size.height / 2f
             val r = h / 2f
             val corner = CornerRadius(r, r)
+            val thumbR = thumbRadiusState.value.toPx()
+            val startX = thumbR
+            val endX = (size.width - thumbR).coerceAtLeast(startX)
             val fraction = (if (isDragging) dragFraction else sliderAnim.value).coerceIn(0f, 1f)
+            val thumbCx = startX + fraction * (endX - startX)
 
             drawRoundRect(
                 color = inactiveColor,
-                topLeft = Offset(0f, top),
-                size = Size(size.width, h),
+                topLeft = Offset(startX, top),
+                size = Size((endX - startX).coerceAtLeast(0f), h),
                 cornerRadius = corner,
             )
 
-            val fillWidth = (size.width * fraction).coerceIn(0f, size.width)
-            if (fillWidth > 0.5f) {
+            val activeW = (thumbCx - startX).coerceAtLeast(0f)
+            if (activeW > 0.5f) {
                 drawRoundRect(
                     color = activeColor,
-                    topLeft = Offset(0f, top),
-                    size = Size(fillWidth.coerceAtLeast(h).coerceAtMost(size.width), h),
+                    topLeft = Offset(startX, top),
+                    size = Size(activeW, h),
                     cornerRadius = corner,
                 )
             }
+
+            if (isDragging) {
+                drawCircle(
+                    color = activeColor.copy(alpha = 0.24f),
+                    radius = thumbR + 4.dp.toPx(),
+                    center = Offset(thumbCx, cy),
+                )
+            }
+            drawCircle(
+                color = activeColor,
+                radius = thumbR,
+                center = Offset(thumbCx, cy),
+            )
         }
         Spacer(Modifier.height(2.dp))
         Row(

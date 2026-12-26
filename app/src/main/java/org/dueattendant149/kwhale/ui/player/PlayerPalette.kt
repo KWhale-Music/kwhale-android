@@ -45,7 +45,7 @@ data class PlayerDynamicPalette(
 
 private const val HUE_CACHE_SIZE = 64
 private val dominantHueCache = object : LruCache<String, Float>(HUE_CACHE_SIZE) {}
-private const val NO_HUE_SENTINEL = -1f
+private const val NO_HUE_MONOCHROME = -1f
 
 /**
  * Pure-JVM RGB (0..255) to HSV (h in 0..360, s in 0..1, v in 0..1).
@@ -94,7 +94,7 @@ internal fun hsvColor(hue: Float, saturation: Float, value: Float): Color {
 
 /**
  * Extracts a chroma-weighted dominant hue from ARGB pixels using a 36-bin histogram.
- * Returns null if the image has no sufficiently colorful opaque pixels.
+ * Returns null if the image is monochrome/grayscale or has no sufficiently colorful opaque pixels.
  */
 internal fun extractDominantHue(pixels: IntArray): Float? {
     if (pixels.isEmpty()) return null
@@ -117,7 +117,6 @@ internal fun extractDominantHue(pixels: IntArray): Float? {
         val weight = s * s * v
         val bin = ((h / 10f).toInt()).coerceIn(0, 35)
         bins[bin] += weight
-        // Circular-safe anchor relative to bin center
         val binCenter = bin * 10f + 5f
         var diff = h - binCenter
         if (diff > 180f) diff -= 360f
@@ -130,7 +129,6 @@ internal fun extractDominantHue(pixels: IntArray): Float? {
     var bestBin = 0
     var bestWeight = bins[0]
     for (i in 1 until 36) {
-        // Light 3-bin smoothing so split hues (e.g. 59° and 61°) stay stable
         val smoothed = bins[(i + 35) % 36] * 0.25f + bins[i] + bins[(i + 1) % 36] * 0.25f
         val bestSmoothed = bins[(bestBin + 35) % 36] * 0.25f + bins[bestBin] + bins[(bestBin + 1) % 36] * 0.25f
         if (smoothed > bestSmoothed || (smoothed == bestSmoothed && bins[i] > bestWeight)) {
@@ -177,80 +175,79 @@ private fun fallbackHueFromSeed(seed: String): Float {
 }
 
 /**
- * Builds a PixelPlayer-style uniform tonal palette harmonized from the dominant hue.
- * Guarantees WCAG >= 4.5 contrast for all primary foreground/surface pairs.
+ * Builds an immersive PixelPlayer-style tonal palette harmonized directly from the cover art.
+ * Always uses a rich deep canvas (matching PixelPlayer / Echo Music M3 / Rhythm) regardless of
+ * system light/dark theme; monochrome decoded covers receive a sleek neutral graphite palette
+ * instead of a random hash hue. Guarantees WCAG >= 4.5 contrast on every foreground/surface pair.
  */
 internal fun buildPlayerPalette(
     hue: Float?,
-    dark: Boolean,
+    isMonochrome: Boolean,
     fallbackSeed: String,
 ): PlayerDynamicPalette {
-    val h = if (hue != null) ((hue % 360f) + 360f) % 360f else fallbackHueFromSeed(fallbackSeed)
-    val accentHue = (h + 24f) % 360f
+    val errorSurface = Color(0xFF601B20)
+    val onError = pickOnColor(errorSurface, Color.Black, Color(0xFFFFDAD6))
 
-    return if (dark) {
-        val bg = hsvColor(h, 0.56f, 0.25f)
-        val control = hsvColor(h, 0.50f, 0.34f)
-        val strip = hsvColor(h, 0.62f, 0.16f)
-        val lightInk = hsvColor(h, 0.09f, 0.96f)
-        val darkInk = hsvColor(h, 0.72f, 0.14f)
-        val accent = hsvColor(accentHue, 0.26f, 0.94f)
-        val trackActive = hsvColor(h, 0.34f, 0.94f)
-        val errorSurface = Color(0xFF601B20)
-        val onBg = pickOnColor(bg, darkInk, lightInk)
-        val onControl = pickOnColor(control, darkInk, lightInk)
-        val onStrip = pickOnColor(strip, darkInk, lightInk)
-        val onAccent = pickOnColor(accent, hsvColor(accentHue, 0.72f, 0.14f), Color.White)
-        val onActiveChip = pickOnColor(trackActive, darkInk, Color.White)
-        val onError = pickOnColor(errorSurface, Color.Black, Color(0xFFFFDAD6))
-        PlayerDynamicPalette(
+    if (isMonochrome && hue == null) {
+        val bg = Color(0xFF1D1E22)
+        val control = Color(0xFF2D2F36)
+        val strip = Color(0xFF141518)
+        val onBg = Color(0xFFF4F5F8)
+        val accent = Color(0xFFF0F1F5)
+        val onAccent = Color(0xFF16171A)
+        val trackActive = Color(0xFFE6E8EE)
+        val onTrackActive = pickOnColor(trackActive, onAccent, Color.White)
+        return PlayerDynamicPalette(
             background = bg,
             onBackground = onBg,
             onBackgroundMuted = onBg.copy(alpha = 0.72f),
             controlSurface = control,
-            onControlSurface = onControl,
+            onControlSurface = pickOnColor(control, onAccent, onBg),
             stripSurface = strip,
-            onStripSurface = onStrip,
+            onStripSurface = pickOnColor(strip, onAccent, onBg),
             trackInactive = onBg.copy(alpha = 0.22f),
             trackActive = trackActive,
             accent = accent,
-            onAccent = onAccent,
+            onAccent = pickOnColor(accent, onAccent, Color.White),
             activeChipSurface = trackActive,
-            onActiveChipSurface = onActiveChip,
-            errorSurface = errorSurface,
-            onErrorSurface = onError,
-        )
-    } else {
-        val bg = hsvColor(h, 0.13f, 0.96f)
-        val control = hsvColor(h, 0.18f, 0.89f)
-        val strip = hsvColor(h, 0.20f, 0.90f)
-        val darkInk = hsvColor(h, 0.72f, 0.16f)
-        val lightInk = hsvColor(h, 0.06f, 0.98f)
-        val accent = hsvColor(h, 0.68f, 0.38f)
-        val errorSurface = Color(0xFFFFDAD6)
-        val onBg = pickOnColor(bg, darkInk, lightInk)
-        val onControl = pickOnColor(control, darkInk, lightInk)
-        val onStrip = pickOnColor(strip, darkInk, lightInk)
-        val onAccent = pickOnColor(accent, darkInk, Color.White)
-        val onError = pickOnColor(errorSurface, Color(0xFF410002), Color.White)
-        PlayerDynamicPalette(
-            background = bg,
-            onBackground = onBg,
-            onBackgroundMuted = onBg.copy(alpha = 0.68f),
-            controlSurface = control,
-            onControlSurface = onControl,
-            stripSurface = strip,
-            onStripSurface = onStrip,
-            trackInactive = onBg.copy(alpha = 0.16f),
-            trackActive = accent,
-            accent = accent,
-            onAccent = onAccent,
-            activeChipSurface = accent,
-            onActiveChipSurface = onAccent,
+            onActiveChipSurface = onTrackActive,
             errorSurface = errorSurface,
             onErrorSurface = onError,
         )
     }
+
+    val isFallback = hue == null
+    val h = if (hue != null) ((hue % 360f) + 360f) % 360f else fallbackHueFromSeed(fallbackSeed)
+    val accentHue = (h + 18f) % 360f
+    val bgSat = if (isFallback) 0.22f else 0.56f
+    val ctrlSat = if (isFallback) 0.20f else 0.48f
+    val stripSat = if (isFallback) 0.24f else 0.60f
+
+    val bg = hsvColor(h, bgSat, 0.25f)
+    val control = hsvColor(h, ctrlSat, 0.35f)
+    val strip = hsvColor(h, stripSat, 0.16f)
+    val lightInk = hsvColor(h, 0.08f, 0.96f)
+    val darkInk = hsvColor(h, 0.68f, 0.13f)
+    val accent = hsvColor(accentHue, if (isFallback) 0.16f else 0.24f, 0.96f)
+    val trackActive = hsvColor(h, if (isFallback) 0.18f else 0.28f, 0.95f)
+
+    return PlayerDynamicPalette(
+        background = bg,
+        onBackground = pickOnColor(bg, darkInk, lightInk),
+        onBackgroundMuted = pickOnColor(bg, darkInk, lightInk).copy(alpha = 0.72f),
+        controlSurface = control,
+        onControlSurface = pickOnColor(control, darkInk, lightInk),
+        stripSurface = strip,
+        onStripSurface = pickOnColor(strip, darkInk, lightInk),
+        trackInactive = pickOnColor(bg, darkInk, lightInk).copy(alpha = 0.22f),
+        trackActive = trackActive,
+        accent = accent,
+        onAccent = pickOnColor(accent, hsvColor(accentHue, 0.72f, 0.13f), Color.White),
+        activeChipSurface = trackActive,
+        onActiveChipSurface = pickOnColor(trackActive, darkInk, Color.White),
+        errorSurface = errorSurface,
+        onErrorSurface = onError,
+    )
 }
 
 private fun extractHueFromBitmap(bitmap: Bitmap): Float? {
@@ -266,41 +263,60 @@ private fun extractHueFromBitmap(bitmap: Bitmap): Float? {
 fun rememberPlayerPalette(
     imageUrl: String?,
     fallbackSeed: String,
-    dark: Boolean,
 ): PlayerDynamicPalette {
     val context = LocalContext.current
-    var extractedHue by remember(imageUrl, fallbackSeed) {
+    var decoded by remember(imageUrl, fallbackSeed) {
         val cached = imageUrl?.let { dominantHueCache.get(it) }
-        mutableStateOf(if (cached == NO_HUE_SENTINEL) null else cached)
+        mutableStateOf(
+            when (cached) {
+                null -> Pair<Float?, Boolean>(null, false)
+                NO_HUE_MONOCHROME -> Pair<Float?, Boolean>(null, true)
+                else -> Pair<Float?, Boolean>(cached, false)
+            },
+        )
     }
 
     LaunchedEffect(imageUrl, fallbackSeed) {
         val url = imageUrl?.takeIf { it.isNotBlank() }
         if (url == null) {
-            extractedHue = null
+            decoded = null to true
             return@LaunchedEffect
         }
         val cached = dominantHueCache.get(url)
         if (cached != null) {
-            extractedHue = if (cached == NO_HUE_SENTINEL) null else cached
+            decoded = if (cached == NO_HUE_MONOCHROME) null to true else cached to false
             return@LaunchedEffect
         }
-        val hue = withContext(Dispatchers.Default) {
+        val result = withContext(Dispatchers.Default) {
             val request = ImageRequest.Builder(context)
                 .data(url)
-                .size(32)
+                .size(64)
                 .allowHardware(false)
                 .build()
-            val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
-            val bitmap = (result as? SuccessResult)?.drawable.let { it as? BitmapDrawable }?.bitmap
-            if (bitmap != null) extractHueFromBitmap(bitmap) else null
+            val response = runCatching { context.imageLoader.execute(request) }.getOrNull()
+            val bitmap = (response as? SuccessResult)?.drawable.let { it as? BitmapDrawable }?.bitmap
+            if (bitmap != null) {
+                val hue = extractHueFromBitmap(bitmap)
+                hue to (hue == null)
+            } else {
+                null to false
+            }
         }
-        dominantHueCache.put(url, hue ?: NO_HUE_SENTINEL)
-        extractedHue = hue
+        val (hue, mono) = result
+        if (hue != null) {
+            dominantHueCache.put(url, hue)
+        } else if (mono) {
+            dominantHueCache.put(url, NO_HUE_MONOCHROME)
+        }
+        decoded = result
     }
 
-    val target = remember(extractedHue, dark, fallbackSeed) {
-        buildPlayerPalette(hue = extractedHue, dark = dark, fallbackSeed = fallbackSeed)
+    val target = remember(decoded, fallbackSeed) {
+        buildPlayerPalette(
+            hue = decoded.first,
+            isMonochrome = decoded.second,
+            fallbackSeed = fallbackSeed,
+        )
     }
 
     val spec = remember { tween<Color>(durationMillis = 340, easing = KwhaleMotion.emphasized) }

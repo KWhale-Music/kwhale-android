@@ -15,6 +15,11 @@ class PlayerPaletteTest {
         return minOf(diff, 360f - diff)
     }
 
+    private fun assertNeutralColor(label: String, r: Float, g: Float, b: Float) {
+        val maxDiff = maxOf(abs(r - g), abs(g - b), abs(r - b)) * 255f
+        assertTrue("$label should be neutral graphite (max channel diff $maxDiff)", maxDiff <= 16f)
+    }
+
     @Test
     fun extractDominantHue_detectsRepresentativeColors() {
         val olive = extractDominantHue(solidPixels(0xFF7B6F18.toInt()))
@@ -44,43 +49,36 @@ class PlayerPaletteTest {
     }
 
     @Test
+    fun buildPlayerPalette_monochromeUsesNeutralGraphiteAndPassesContrast() {
+        val p = buildPlayerPalette(hue = null, isMonochrome = true, fallbackSeed = "92")
+        assertNeutralColor("background", p.background.red, p.background.green, p.background.blue)
+        assertNeutralColor("accent", p.accent.red, p.accent.green, p.accent.blue)
+        assertNeutralColor("control", p.controlSurface.red, p.controlSurface.green, p.controlSurface.blue)
+        assertTrue(wcagContrastRatio(p.onBackground, p.background) >= 4.5f)
+        assertTrue(wcagContrastRatio(p.onControlSurface, p.controlSurface) >= 4.5f)
+        assertTrue(wcagContrastRatio(p.onStripSurface, p.stripSurface) >= 4.5f)
+        assertTrue(wcagContrastRatio(p.onAccent, p.accent) >= 4.5f)
+        assertTrue(wcagContrastRatio(p.onActiveChipSurface, p.activeChipSurface) >= 4.5f)
+        assertTrue(wcagContrastRatio(p.onErrorSurface, p.errorSurface) >= 4.5f)
+    }
+
+    @Test
     fun buildPlayerPalette_meetsWcagContrastAcrossAllHues() {
-        for (dark in listOf(true, false)) {
-            for (h in 0 until 360 step 30) {
-                val p = buildPlayerPalette(hue = h.toFloat(), dark = dark, fallbackSeed = "track-$h")
-                val mode = if (dark) "dark" else "light"
-                assertTrue(
-                    "$mode h=$h onBg contrast",
-                    wcagContrastRatio(p.onBackground, p.background) >= 4.5f,
-                )
-                assertTrue(
-                    "$mode h=$h onControl contrast",
-                    wcagContrastRatio(p.onControlSurface, p.controlSurface) >= 4.5f,
-                )
-                assertTrue(
-                    "$mode h=$h onStrip contrast",
-                    wcagContrastRatio(p.onStripSurface, p.stripSurface) >= 4.5f,
-                )
-                assertTrue(
-                    "$mode h=$h onAccent contrast",
-                    wcagContrastRatio(p.onAccent, p.accent) >= 4.5f,
-                )
-                assertTrue(
-                    "$mode h=$h onActiveChip contrast",
-                    wcagContrastRatio(p.onActiveChipSurface, p.activeChipSurface) >= 4.5f,
-                )
-                assertTrue(
-                    "$mode h=$h onError contrast",
-                    wcagContrastRatio(p.onErrorSurface, p.errorSurface) >= 4.5f,
-                )
-            }
+        for (h in 0 until 360 step 30) {
+            val p = buildPlayerPalette(hue = h.toFloat(), isMonochrome = false, fallbackSeed = "track-$h")
+            assertTrue("h=$h onBg contrast", wcagContrastRatio(p.onBackground, p.background) >= 4.5f)
+            assertTrue("h=$h onControl contrast", wcagContrastRatio(p.onControlSurface, p.controlSurface) >= 4.5f)
+            assertTrue("h=$h onStrip contrast", wcagContrastRatio(p.onStripSurface, p.stripSurface) >= 4.5f)
+            assertTrue("h=$h onAccent contrast", wcagContrastRatio(p.onAccent, p.accent) >= 4.5f)
+            assertTrue("h=$h onActiveChip contrast", wcagContrastRatio(p.onActiveChipSurface, p.activeChipSurface) >= 4.5f)
+            assertTrue("h=$h onError contrast", wcagContrastRatio(p.onErrorSurface, p.errorSurface) >= 4.5f)
         }
     }
 
     @Test
-    fun buildPlayerPalette_nullHueUsesDeterministicFallback() {
-        val a = buildPlayerPalette(hue = null, dark = true, fallbackSeed = "seed-abc")
-        val b = buildPlayerPalette(hue = null, dark = true, fallbackSeed = "seed-abc")
+    fun buildPlayerPalette_nullHueFallbackIsDeterministic() {
+        val a = buildPlayerPalette(hue = null, isMonochrome = false, fallbackSeed = "seed-abc")
+        val b = buildPlayerPalette(hue = null, isMonochrome = false, fallbackSeed = "seed-abc")
         assertTrue(a == b)
     }
 }
