@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +56,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.dueattendant149.kwhale.util.suspendRunCatching
 import org.dueattendant149.kwhale.design.KwhaleAccents
 import org.dueattendant149.kwhale.design.KwhaleTheme
 import org.dueattendant149.kwhale.network.ApiConfig
@@ -127,10 +130,16 @@ private fun AuthScreen(
     var server by rememberSaveable { mutableStateOf(app.settings.apiBaseUrl) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var serverStatus by remember { mutableStateOf<String?>(null) }
+    var checkingServer by remember { mutableStateOf(false) }
+    var checkJob by remember { mutableStateOf<Job?>(null) }
     var loading by remember { mutableStateOf(false) }
     var showPassword by remember { mutableStateOf(false) }
     var showPresets by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    DisposableEffect(Unit) {
+        onDispose { checkJob?.cancel() }
+    }
 
     fun normalizeServer(): String? {
         val normalized = ServerUrl.normalize(server, app.settings.apiBaseUrl)
@@ -177,9 +186,9 @@ private fun AuthScreen(
                 } else {
                     app.api.login(email.trim(), password)
                 }
-            }.onSuccess {
-                app.cache.clearAll()
-                app.syncCacheUserScope()
+            }.onSuccess { session ->
+                app.clearSessionData()
+                app.syncCacheUserScopeFromSession(session)
                 app.settings.loggedIn = true
                 if (registerMode) app.settings.onboardingDone = false
                 onLoggedIn()
@@ -196,22 +205,34 @@ private fun AuthScreen(
     }
 
     fun checkServer() {
+        if (checkingServer) return
         val baseUrl = normalizeServer() ?: return
+        val requestedServer = server
+        checkingServer = true
         serverStatus = "Проверяем…"
-        scope.launch {
-            val result = runCatching {
-                ApiFactory.createInMemory(
-                    ApiConfig(
-                        baseUrl = baseUrl,
-                        clientVersion = BuildConfig.VERSION_NAME,
-                        deviceId = "server-check",
-                    ),
-                ).health()
-            }
-            serverStatus = result.fold(
-                onSuccess = { "Сервер доступен" },
-                onFailure = { "Не отвечает: ${it.message ?: "ошибка"}" },
+        checkJob?.cancel()
+        checkJob = scope.launch {
+            val probe = ApiFactory.createInMemory(
+                ApiConfig(
+                    baseUrl = baseUrl,
+                    clientVersion = BuildConfig.VERSION_NAME,
+                    deviceId = "server-check",
+                ),
             )
+            try {
+                val result = suspendRunCatching { probe.health() }
+                if (server == requestedServer) {
+                    serverStatus = result.fold(
+                        onSuccess = { "Сервер доступен" },
+                        onFailure = { "Не отвечает: ${it.message ?: "ошибка"}" },
+                    )
+                }
+            } finally {
+                probe.close()
+                if (server == requestedServer) {
+                    checkingServer = false
+                }
+            }
         }
     }
 
@@ -263,6 +284,8 @@ private fun AuthScreen(
                     onValueChange = {
                         server = it
                         serverStatus = null
+                        checkJob?.cancel()
+                        checkingServer = false
                     },
                     label = "Сервер",
                     placeholder = "music.example.org",
@@ -275,7 +298,10 @@ private fun AuthScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = { checkServer() }) { Text("Проверить") }
+                    TextButton(
+                        onClick = { checkServer() },
+                        enabled = !checkingServer,
+                    ) { Text(if (checkingServer) "Проверка…" else "Проверить") }
                     TextButton(onClick = { showPresets = true }) { Text("Пресеты") }
                 }
                 serverStatus?.let {

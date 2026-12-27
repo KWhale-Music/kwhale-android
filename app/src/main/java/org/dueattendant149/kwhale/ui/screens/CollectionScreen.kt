@@ -541,7 +541,7 @@ fun CollectionScreen(
             }
 
             when {
-                loading -> Unit
+                loading -> org.dueattendant149.kwhale.design.KwhaleCenteredLoading(Modifier.fillMaxSize())
                 error != null -> ErrorState(
                     message = error ?: "Ошибка сети",
                     onRetry = { reload++ },

@@ -383,21 +383,39 @@ fun SettingsScreen(
     }
 
     if (showCache.value) {
-        val playbackCache = remember { PlaybackCache.get(context, settings.cacheLimitMb) }
+        val playbackCache = remember(cacheLimitMb) {
+            PlaybackCache.getOrNull() ?: if (settings.cacheLimitMb > 0) {
+                PlaybackCache.get(context, settings.cacheLimitMb)
+            } else {
+                null
+            }
+        }
+        val usageLine = when {
+            settings.cacheLimitMb <= 0 && playbackCache != null ->
+                "Кэш отключён (на диске осталось ${playbackCache.usedMb} МБ)."
+            settings.cacheLimitMb <= 0 ->
+                "Кэш отключён."
+            playbackCache != null ->
+                "${playbackCache.usedMb} МБ из ${playbackCache.maxMb} МБ."
+            else ->
+                "Кэш пуст."
+        }
         ExpressiveConfirmDialog(
             icon = Icons.Rounded.Storage,
             title = "Кэш воспроизведения",
-            message = "${playbackCache.usedMb} МБ из ${playbackCache.maxMb} МБ.\n\n" +
+            message = "$usageLine\n\n" +
                 "Сюда попадают первые 10–15 секунд следующих треков и уже прослушанное. " +
                 "Ручные загрузки здесь не дублируются и не удаляются.",
             confirmLabel = "Очистить",
             dismissLabel = "Закрыть",
             onConfirm = {
                 showCache.value = false
-                scope.launch(Dispatchers.IO) {
-                    playbackCache.clear()
-                    launch(Dispatchers.Main) {
-                        snackbar?.showSnackbar("Кэш воспроизведения очищен")
+                if (playbackCache != null) {
+                    scope.launch(Dispatchers.IO) {
+                        playbackCache.clear()
+                        launch(Dispatchers.Main) {
+                            snackbar?.showSnackbar("Кэш воспроизведения очищен")
+                        }
                     }
                 }
             },
@@ -458,7 +476,8 @@ fun SettingsScreen(
             },
             onSelect = { mb ->
                 cacheLimitMb = mb
-                settings.cacheLimitMb = mb
+                (context.applicationContext as? org.dueattendant149.kwhale.KwhaleApp)?.applyCacheLimit(mb)
+                    ?: run { settings.cacheLimitMb = mb }
                 showCacheLimitSheet = false
             },
             onDismiss = { showCacheLimitSheet = false },

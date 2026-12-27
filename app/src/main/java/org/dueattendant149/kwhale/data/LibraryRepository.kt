@@ -5,8 +5,10 @@ import org.dueattendant149.kwhale.util.suspendRunCatching
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -102,7 +104,7 @@ internal fun tryIncrementalHeadMerge(
 ): List<ApiTrack>? {
     if (existing.isEmpty() || page1.isEmpty()) return null
     val expectedDelta = newServerTotal - existingServerTotal
-    if (expectedDelta < 0) return null
+    if (expectedDelta <= 0) return null
 
     val overlapCount = minOf(3, page1.size, existing.size)
     if (overlapCount < 2) return null
@@ -158,13 +160,20 @@ class LibraryRepository(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val checkCooldownMs: Long = DEFAULT_CHECK_COOLDOWN_MS,
     private val onTracksReplaced: (suspend (List<ReplacedTrackEntry>) -> Unit)? = null,
+    private val scopeKeyProvider: () -> String = { "default" },
 ) {
     constructor(
         apiProvider: () -> KwhaleApi,
         cache: ContentCache,
         scope: CoroutineScope,
         onTracksReplaced: (suspend (List<ReplacedTrackEntry>) -> Unit)? = null,
-    ) : this(apiProvider, ContentCacheLibraryStore(cache), scope, onTracksReplaced = onTracksReplaced)
+    ) : this(
+        apiProvider = apiProvider,
+        store = ContentCacheLibraryStore(cache),
+        scope = scope,
+        onTracksReplaced = onTracksReplaced,
+        scopeKeyProvider = { cache.userScope },
+    )
 
     private val syncMutex = Mutex()
     private val replacedDispatchMutex = Mutex()
@@ -178,7 +187,16 @@ class LibraryRepository(
     private var preloaded = false
 
     @Volatile
+    private var loadedScopeKey: String? = null
+
+    @Volatile
     private var localMutationEpoch = 0L
+
+    @Volatile
+    private var clearEpoch = 0L
+
+    @Volatile
+    private var activeSyncJob: Job? = null
 
     init {
         scope.launch {
@@ -187,10 +205,18 @@ class LibraryRepository(
     }
 
     suspend fun preloadFromDisk() {
-        if (preloaded) return
+        val activeScope = scopeKeyProvider()
+        if (preloaded && loadedScopeKey == activeScope) return
+        val expectedClearEpoch = clearEpoch
+        val scopeChanged = loadedScopeKey != null && loadedScopeKey != activeScope
+        if (scopeChanged) {
+            _state.value = LibraryState(isInitialLoading = true)
+        }
         val snapshot = withContext(Dispatchers.IO) {
             store.readSnapshot()
         }
+        if (scopeKeyProvider() != activeScope || clearEpoch != expectedClearEpoch) return
+        loadedScopeKey = activeScope
         preloaded = true
         _state.update { current ->
             if (current.tracks.isNotEmpty() || current.playlists.isNotEmpty() || current.albums.isNotEmpty()) {
@@ -233,28 +259,34 @@ class LibraryRepository(
                 return@withLock Result.success(Unit)
             }
 
+            val thisJob = currentCoroutineContext()[Job]
+            activeSyncJob = thisJob
             try {
                 val api = apiProvider()
                 val epochBefore = localMutationEpoch
+                val clearEpochBefore = clearEpoch
 
                 if (!force && latest.hasCompleteSync && !latest.tracksStale) {
                     val revResult = suspendRunCatching { api.libraryRevision() }
                     val rev = revResult.getOrNull()
                     if (rev != null) {
-                        return@withLock handleRevisionCheck(api, latest, rev, epochBefore)
+                        return@withLock handleRevisionCheck(api, latest, rev, epochBefore, clearEpochBefore)
                     }
                     val err = revResult.exceptionOrNull()
                     if (err !is ApiException || !err.isNotFound) {
                         throw err ?: IllegalStateException("Revision check failed")
                     }
                     // Older server without /library/revision: fall back to 1-page head check.
-                    return@withLock fallbackHeadOrFullSync(api, latest, epochBefore)
+                    return@withLock fallbackHeadOrFullSync(api, latest, epochBefore, clearEpochBefore)
                 }
 
                 val revBefore = suspendRunCatching { api.libraryRevision() }.getOrNull()
                 if (revBefore != null) dispatchReplacedTracks(revBefore.replacedTracks)
                 val (playlists, albums) = fetchCollections(api)
-                _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
+                if (clearEpoch != clearEpochBefore) return@withLock Result.success(Unit)
+                if (localMutationEpoch == epochBefore) {
+                    _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
+                }
 
                 val pageResult = paginateAllTracks(api, latest.tracks.isNotEmpty())
                 commitSnapshot(
@@ -262,8 +294,10 @@ class LibraryRepository(
                     playlists = playlists,
                     albums = albums,
                     totalTracks = maxOf(pageResult.reportedTotal, revBefore?.totalTracks ?: 0, pageResult.tracks.size),
-                    revision = if (localMutationEpoch == epochBefore) revBefore else null,
+                    revision = revBefore,
                     hasCompleteSync = true,
+                    epochBefore = epochBefore,
+                    clearEpochBefore = clearEpochBefore,
                 )
                 Result.success(Unit)
             } catch (ce: CancellationException) {
@@ -279,6 +313,10 @@ class LibraryRepository(
                     )
                 }
                 Result.failure(t)
+            } finally {
+                if (activeSyncJob === thisJob) {
+                    activeSyncJob = null
+                }
             }
         }
     }
@@ -326,6 +364,7 @@ class LibraryRepository(
         latest: LibraryState,
         rev: LibraryRevision,
         epochBefore: Long,
+        clearEpochBefore: Long,
     ): Result<Unit> {
         // Must run BEFORE `tracksSame && collectionsSame` early returns: replacedTracks
         // intentionally does not bump tracksRevision (avoids full track pagination).
@@ -349,8 +388,10 @@ class LibraryRepository(
                 playlists = playlists,
                 albums = albums,
                 totalTracks = maxOf(latest.totalTracks, rev.totalTracks),
-                revision = if (localMutationEpoch == epochBefore) rev else null,
+                revision = rev,
                 hasCompleteSync = true,
+                epochBefore = epochBefore,
+                clearEpochBefore = clearEpochBefore,
             )
             return Result.success(Unit)
         }
@@ -372,8 +413,10 @@ class LibraryRepository(
                 playlists = playlists,
                 albums = albums,
                 totalTracks = maxOf(reported, unique.size),
-                revision = if (localMutationEpoch == epochBefore) rev else null,
+                revision = rev,
                 hasCompleteSync = true,
+                epochBefore = epochBefore,
+                clearEpochBefore = clearEpochBefore,
             )
             return Result.success(Unit)
         }
@@ -395,21 +438,28 @@ class LibraryRepository(
                 playlists = playlists,
                 albums = albums,
                 totalTracks = maxOf(reported, merged.size),
-                revision = if (localMutationEpoch == epochBefore) rev else null,
+                revision = rev,
                 hasCompleteSync = true,
+                epochBefore = epochBefore,
+                clearEpochBefore = clearEpochBefore,
             )
             return Result.success(Unit)
         }
 
-        _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
+        if (clearEpoch != clearEpochBefore) return Result.success(Unit)
+        if (localMutationEpoch == epochBefore) {
+            _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
+        }
         val pageResult = paginateAllTracks(api, hasCachedTracks = true, firstPage = page1)
         commitSnapshot(
             tracks = pageResult.tracks,
             playlists = playlists,
             albums = albums,
             totalTracks = maxOf(pageResult.reportedTotal, rev.totalTracks, pageResult.tracks.size),
-            revision = if (localMutationEpoch == epochBefore) rev else null,
+            revision = rev,
             hasCompleteSync = true,
+            epochBefore = epochBefore,
+            clearEpochBefore = clearEpochBefore,
         )
         return Result.success(Unit)
     }
@@ -418,6 +468,7 @@ class LibraryRepository(
         api: KwhaleApi,
         latest: LibraryState,
         epochBefore: Long,
+        clearEpochBefore: Long,
     ): Result<Unit> {
         val (playlists, albums) = fetchCollections(api)
         val page1 = api.libraryTracks(cursor = null, limit = PAGE_SIZE, sort = "default")
@@ -455,6 +506,8 @@ class LibraryRepository(
                 totalTracks = maxOf(reported, unique.size),
                 revision = null,
                 hasCompleteSync = true,
+                epochBefore = epochBefore,
+                clearEpochBefore = clearEpochBefore,
             )
             return Result.success(Unit)
         }
@@ -478,11 +531,16 @@ class LibraryRepository(
                 totalTracks = maxOf(reported, merged.size),
                 revision = null,
                 hasCompleteSync = true,
+                epochBefore = epochBefore,
+                clearEpochBefore = clearEpochBefore,
             )
             return Result.success(Unit)
         }
 
-        _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
+        if (clearEpoch != clearEpochBefore) return Result.success(Unit)
+        if (localMutationEpoch == epochBefore) {
+            _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
+        }
         val pageResult = paginateAllTracks(api, hasCachedTracks = latest.tracks.isNotEmpty(), firstPage = page1)
         commitSnapshot(
             tracks = pageResult.tracks,
@@ -491,6 +549,8 @@ class LibraryRepository(
             totalTracks = maxOf(pageResult.reportedTotal, pageResult.tracks.size),
             revision = null,
             hasCompleteSync = true,
+            epochBefore = epochBefore,
+            clearEpochBefore = clearEpochBefore,
         )
         return Result.success(Unit)
     }
@@ -560,7 +620,22 @@ class LibraryRepository(
         totalTracks: Int,
         revision: LibraryRevision?,
         hasCompleteSync: Boolean,
-    ) {
+        epochBefore: Long,
+        clearEpochBefore: Long,
+    ): Boolean {
+        if (clearEpoch != clearEpochBefore) return false
+        if (localMutationEpoch != epochBefore) {
+            _state.update {
+                it.copy(
+                    tracksStale = true,
+                    collectionsStale = true,
+                    lastCheckedAtMs = 0L,
+                    isSyncing = false,
+                    isInitialLoading = false,
+                )
+            }
+            return false
+        }
         val now = nowMs()
         val finalSnapshot = LibrarySnapshot(
             tracks = tracks,
@@ -594,6 +669,7 @@ class LibraryRepository(
                 syncError = null,
             )
         }
+        return true
     }
 
     fun markStale() {
@@ -625,6 +701,12 @@ class LibraryRepository(
 
     fun clear() {
         localMutationEpoch++
+        clearEpoch++
+        activeSyncJob?.cancel()
+        activeSyncJob = null
+        preloaded = false
+        loadedScopeKey = null
+        lastReplacedPollMs = 0L
         _state.value = LibraryState(isInitialLoading = false)
     }
 

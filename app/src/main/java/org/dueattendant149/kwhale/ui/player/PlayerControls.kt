@@ -169,10 +169,11 @@ internal fun EqualizerIndicator(
 }
 
 /**
- * Echo Music M3 straight continuous pill scrubber rendered purely in the Draw phase (Canvas)
- * so playback interpolation triggers 0 recompositions/sec.
+ * Echo Music M3 straight continuous pill scrubber with a prominent round thumb ball,
+ * rendered purely in the Draw phase (Canvas) so playback interpolation triggers
+ * 0 recompositions/sec.
  *
- * Zero wavy line, zero vertical tick cutout, zero detached thumb circle.
+ * Zero wavy line, zero vertical tick cutout.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -184,6 +185,7 @@ internal fun PlayerSeekBar(
     inactiveColor: Color,
     timeColor: Color,
     onSeek: (Long) -> Unit,
+    thumbBorderColor: Color = Color.Transparent,
 ) {
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotionEnabled()
@@ -230,12 +232,12 @@ internal fun PlayerSeekBar(
         MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
     }
     val trackHeightState = animateDpAsState(
-        targetValue = if (isDragging) 6.dp else 5.dp,
+        targetValue = if (isDragging) 10.dp else 8.dp,
         animationSpec = spatialSpec,
         label = "trackHeight",
     )
     val thumbRadiusState = animateDpAsState(
-        targetValue = if (isDragging) 9.dp else 7.dp,
+        targetValue = if (isDragging) 12.dp else 10.dp,
         animationSpec = spatialSpec,
         label = "thumbRadius",
     )
@@ -255,7 +257,7 @@ internal fun PlayerSeekBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp)
+                .height(42.dp)
                 .semantics {
                     contentDescription = "Позиция воспроизведения"
                     progressBarRangeInfo = ProgressBarRangeInfo(
@@ -310,8 +312,9 @@ internal fun PlayerSeekBar(
             val r = h / 2f
             val corner = CornerRadius(r, r)
             val thumbR = thumbRadiusState.value.toPx()
-            val startX = thumbR
-            val endX = (size.width - thumbR).coerceAtLeast(startX)
+            val borderPx = if (thumbBorderColor.alpha > 0f) 2.dp.toPx() else 0f
+            val startX = thumbR + borderPx
+            val endX = (size.width - thumbR - borderPx).coerceAtLeast(startX)
             val fraction = (if (isDragging) dragFraction else sliderAnim.value).coerceIn(0f, 1f)
             val thumbCx = startX + fraction * (endX - startX)
 
@@ -335,7 +338,14 @@ internal fun PlayerSeekBar(
             if (isDragging) {
                 drawCircle(
                     color = activeColor.copy(alpha = 0.24f),
-                    radius = thumbR + 4.dp.toPx(),
+                    radius = thumbR + borderPx + 4.dp.toPx(),
+                    center = Offset(thumbCx, cy),
+                )
+            }
+            if (borderPx > 0f) {
+                drawCircle(
+                    color = thumbBorderColor,
+                    radius = thumbR + borderPx,
                     center = Offset(thumbCx, cy),
                 )
             }

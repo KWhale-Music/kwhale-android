@@ -1085,35 +1085,34 @@ fun BlurredCoverBackground(
     seed: String = "",
 ) {
     val dark = isDarkTheme()
-    val gradient = remember(seed, dark) { KwhaleCoverPalette.gradient(seed, dark) }
+    if (imageUrl.isNullOrBlank()) {
+        Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
+        return
+    }
     Box(modifier.fillMaxSize()) {
-        if (!imageUrl.isNullOrBlank()) {
-            val context = androidx.compose.ui.platform.LocalContext.current
-            val smallUrl = remember(imageUrl) {
-                if (imageUrl.contains("/images/") && imageUrl.contains("size=lg")) {
-                    imageUrl.replace("size=lg", "size=sm")
-                } else {
-                    imageUrl
-                }
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val smallUrl = remember(imageUrl) {
+            if (imageUrl.contains("/images/") && imageUrl.contains("size=lg")) {
+                imageUrl.replace("size=lg", "size=sm")
+            } else {
+                imageUrl
             }
-            val request = remember(smallUrl) {
-                ImageRequest.Builder(context)
-                    .data(smallUrl)
-                    .size(64)
-                    .precision(Precision.INEXACT)
-                    .transformations(FastStackBlurTransformation(radius = 6, passes = 2))
-                    .crossfade(false)
-                    .build()
-            }
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(gradient)))
         }
+        val request = remember(smallUrl) {
+            ImageRequest.Builder(context)
+                .data(smallUrl)
+                .size(64)
+                .precision(Precision.INEXACT)
+                .transformations(FastStackBlurTransformation(radius = 6, passes = 2))
+                .crossfade(false)
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
         Box(
             Modifier
                 .fillMaxSize()

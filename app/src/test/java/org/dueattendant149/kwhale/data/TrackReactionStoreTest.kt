@@ -257,4 +257,36 @@ class TrackReactionStoreTest {
         assertTrue(gateway.likes.isEmpty())
         assertTrue(gateway.reports.isEmpty())
     }
+
+    @Test
+    fun censorshipDraftPersistsAcrossEditAndClearsOnCancelOrStoreClear() = runTest {
+        val gateway = FakeReactionGateway()
+        val store = TrackReactionStore(
+            gateway = gateway,
+            scope = TestScope(StandardTestDispatcher(testScheduler)),
+        )
+        val track = sampleTrack()
+
+        store.updateCensorshipReport(
+            track = track,
+            reason = "wrong_version",
+            comment = " slowed edit ",
+            positionMs = 15_000L,
+        )
+        advanceUntilIdle()
+        val saved = store.censorshipDraft("tr-1")
+        assertEquals("wrong_version", saved?.reason)
+        assertEquals("slowed edit", saved?.comment)
+
+        store.cancelCensorshipReport(track)
+        advanceUntilIdle()
+        assertEquals(null, store.censorshipDraft("tr-1"))
+
+        store.updateCensorshipReport(track, reason = "bad_quality", comment = "wrong cover", positionMs = 0L)
+        advanceUntilIdle()
+        store.clear()
+        assertEquals(null, store.censorshipDraft("tr-1"))
+        assertTrue(store.likedOverrides.value.isEmpty())
+        assertTrue(store.censorshipOverrides.value.isEmpty())
+    }
 }

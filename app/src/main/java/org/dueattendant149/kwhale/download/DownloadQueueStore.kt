@@ -29,6 +29,7 @@ data class DownloadQueueItem(
     val attempts: Int = 0,
     val errorMessage: String? = null,
     val replaceExisting: Boolean = false,
+    val serverOrigin: String? = null,
 ) {
     fun toUiTrack(): Track = Track(
         id = remoteId.toLongOrNull() ?: remoteId.hashCode().toLong(),
@@ -47,10 +48,14 @@ data class DownloadQueueItem(
  * Replaces per-track `WorkManager` requests (which hit Android's 100-job
  * `JobScheduler` ceiling when downloading full libraries/playlists) with a
  * single durable queue processed sequentially by [BatchDownloadWorker].
+ *
+ * All reads and mutations synchronize on [ensureLoadedLocked] so cold-start
+ * async hydration can never race with [BatchDownloadWorker] or early enqueues.
  */
 class DownloadQueueStore(
     private val queueFile: File,
     deferLoad: Boolean = false,
+    initialOrigin: String? = null,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -61,34 +66,65 @@ class DownloadQueueStore(
     private val needsDrain = AtomicBoolean(false)
 
     @Volatile
-    private var diskLoaded = !deferLoad
-    private val _items = MutableStateFlow(if (deferLoad) emptyList() else readLocked())
+    private var activeOrigin: String? = normalizeServerOrigin(initialOrigin)
+
+    @Volatile
+    private var diskLoaded = false
+
+    private var allItems: List<DownloadQueueItem> = emptyList()
+    private val _items = MutableStateFlow<List<DownloadQueueItem>>(emptyList())
     val items: StateFlow<List<DownloadQueueItem>> = _items.asStateFlow()
 
-    /** Hydrates queued items off the main thread while preserving any items added early. */
-    fun hydrateAsync(scope: CoroutineScope) {
-        if (diskLoaded) return
-        scope.launch(Dispatchers.IO) {
+    init {
+        if (!deferLoad) {
             synchronized(lock) {
-                if (diskLoaded) return@launch
-                val fromDisk = readLocked()
-                val existing = _items.value
-                val merged = if (existing.isEmpty()) {
-                    fromDisk
-                } else {
-                    val existingIds = existing.mapTo(HashSet()) { it.remoteId }
-                    fromDisk.filterNot { it.remoteId in existingIds } + existing
-                }
-                _items.value = merged
-                diskLoaded = true
+                ensureLoadedLocked()
             }
         }
     }
 
-    fun all(): List<DownloadQueueItem> = _items.value
+    /** Hydrates queued items off the main thread before first access. */
+    fun hydrateAsync(scope: CoroutineScope) {
+        if (diskLoaded) return
+        scope.launch(Dispatchers.IO) {
+            synchronized(lock) {
+                ensureLoadedLocked()
+            }
+        }
+    }
 
-    fun find(remoteId: String): DownloadQueueItem? =
-        _items.value.firstOrNull { it.remoteId == remoteId }
+    /**
+     * Scopes reads and mutations to [originOrBaseUrl], losslessly migrating any
+     * legacy items with `serverOrigin == null` to that origin on first bind.
+     */
+    fun setActiveOrigin(originOrBaseUrl: String?) {
+        val normalized = normalizeServerOrigin(originOrBaseUrl)
+        synchronized(lock) {
+            activeOrigin = normalized
+            if (diskLoaded) {
+                if (normalized != null && allItems.any { it.serverOrigin.isNullOrBlank() }) {
+                    val migrated = allItems.map { item ->
+                        if (item.serverOrigin.isNullOrBlank()) item.copy(serverOrigin = normalized) else item
+                    }
+                    persistAllLocked(migrated)
+                } else {
+                    publishActiveLocked()
+                }
+            }
+        }
+    }
+
+    fun currentOrigin(): String? = activeOrigin
+
+    fun all(): List<DownloadQueueItem> = synchronized(lock) {
+        ensureLoadedLocked()
+        activeItemsLocked()
+    }
+
+    fun find(remoteId: String): DownloadQueueItem? = synchronized(lock) {
+        ensureLoadedLocked()
+        activeItemsLocked().firstOrNull { it.remoteId == remoteId }
+    }
 
     /**
      * Adds [tracks] missing from [alreadyDownloadedIds] into the queue.
@@ -102,9 +138,15 @@ class DownloadQueueStore(
         if (tracks.isEmpty()) return 0
         var addedCount = 0
         synchronized(lock) {
-            val current = _items.value.toMutableList()
+            ensureLoadedLocked()
+            val origin = activeOrigin
+            val current = allItems.toMutableList()
             val indexById = HashMap<String, Int>(current.size + tracks.size)
-            current.forEachIndexed { idx, item -> indexById[item.remoteId] = idx }
+            current.forEachIndexed { idx, item ->
+                if (matchesOrigin(item, origin)) {
+                    indexById[item.remoteId] = idx
+                }
+            }
 
             for (track in tracks) {
                 val rid = track.remoteId?.takeIf { it.isNotBlank() } ?: continue
@@ -126,6 +168,7 @@ class DownloadQueueStore(
                             attempts = 0,
                             errorMessage = null,
                             replaceExisting = replaceExisting || existing.replaceExisting,
+                            serverOrigin = origin,
                         )
                         addedCount++
                     }
@@ -140,13 +183,14 @@ class DownloadQueueStore(
                             coverUrl = track.coverUrl,
                             durationSec = track.durationSec,
                             replaceExisting = replaceExisting,
+                            serverOrigin = origin,
                         ),
                     )
                     addedCount++
                 }
             }
             if (addedCount > 0) {
-                persistLocked(current)
+                persistAllLocked(current)
                 needsDrain.set(true)
             }
         }
@@ -154,29 +198,35 @@ class DownloadQueueStore(
     }
 
     fun recoverInterrupted() = synchronized(lock) {
-        val current = _items.value
-        if (current.none { it.status == DownloadQueueStatus.DOWNLOADING }) return@synchronized
-        val updated = current.map { item ->
-            if (item.status == DownloadQueueStatus.DOWNLOADING) {
+        ensureLoadedLocked()
+        val origin = activeOrigin
+        if (allItems.none { matchesOrigin(it, origin) && it.status == DownloadQueueStatus.DOWNLOADING }) {
+            return@synchronized
+        }
+        val updated = allItems.map { item ->
+            if (matchesOrigin(item, origin) && item.status == DownloadQueueStatus.DOWNLOADING) {
                 item.copy(status = DownloadQueueStatus.QUEUED, progressPercent = 0)
             } else {
                 item
             }
         }
-        persistLocked(updated)
+        persistAllLocked(updated)
     }
 
     fun nextPending(): DownloadQueueItem? = synchronized(lock) {
-        _items.value.firstOrNull { it.status == DownloadQueueStatus.QUEUED }
+        ensureLoadedLocked()
+        activeItemsLocked().firstOrNull { it.status == DownloadQueueStatus.QUEUED }
     }
 
     fun pendingCount(): Int = synchronized(lock) {
-        _items.value.count {
+        ensureLoadedLocked()
+        activeItemsLocked().count {
             it.status == DownloadQueueStatus.QUEUED || it.status == DownloadQueueStatus.DOWNLOADING
         }
     }
 
     fun markDownloading(remoteId: String) = synchronized(lock) {
+        ensureLoadedLocked()
         updateItemLocked(remoteId, persistToDisk = true) { item ->
             item.copy(
                 status = DownloadQueueStatus.DOWNLOADING,
@@ -189,32 +239,36 @@ class DownloadQueueStore(
     fun updateProgress(remoteId: String, progressPercent: Int) {
         val clamped = progressPercent.coerceIn(0, 100)
         synchronized(lock) {
-            val current = _items.value
-            val idx = current.indexOfFirst { it.remoteId == remoteId }
+            ensureLoadedLocked()
+            val origin = activeOrigin
+            val idx = allItems.indexOfFirst { it.remoteId == remoteId && matchesOrigin(it, origin) }
             if (idx < 0) return
-            val existing = current[idx]
+            val existing = allItems[idx]
             if (existing.progressPercent == clamped && existing.status == DownloadQueueStatus.DOWNLOADING) return
-            val mutable = current.toMutableList()
+            val mutable = allItems.toMutableList()
             mutable[idx] = existing.copy(
                 status = DownloadQueueStatus.DOWNLOADING,
                 progressPercent = clamped,
             )
             // In-memory update only to avoid disk thrash during streaming progress ticks.
-            _items.value = mutable
+            allItems = mutable
+            publishActiveLocked()
         }
     }
 
     fun markCompleted(remoteId: String) = synchronized(lock) {
-        val current = _items.value
-        val updated = current.filterNot { it.remoteId == remoteId }
-        if (updated.size != current.size) {
-            persistLocked(updated)
+        ensureLoadedLocked()
+        val origin = activeOrigin
+        val updated = allItems.filterNot { it.remoteId == remoteId && matchesOrigin(it, origin) }
+        if (updated.size != allItems.size) {
+            persistAllLocked(updated)
         }
     }
 
     fun requeueAfterError(remoteId: String, errorMessage: String?, maxAttempts: Int): Boolean {
         var willRetry = false
         synchronized(lock) {
+            ensureLoadedLocked()
             updateItemLocked(remoteId, persistToDisk = true) { item ->
                 val nextAttempts = item.attempts + 1
                 if (nextAttempts < maxAttempts) {
@@ -240,12 +294,14 @@ class DownloadQueueStore(
     }
 
     fun resetToQueued(remoteId: String) = synchronized(lock) {
+        ensureLoadedLocked()
         updateItemLocked(remoteId, persistToDisk = true) { item ->
             item.copy(status = DownloadQueueStatus.QUEUED, progressPercent = 0)
         }
     }
 
     fun markFailedPermanent(remoteId: String, errorMessage: String?) = synchronized(lock) {
+        ensureLoadedLocked()
         updateItemLocked(remoteId, persistToDisk = true) { item ->
             item.copy(
                 status = DownloadQueueStatus.FAILED,
@@ -256,24 +312,29 @@ class DownloadQueueStore(
     }
 
     fun remove(remoteId: String) = synchronized(lock) {
-        val current = _items.value
-        val updated = current.filterNot { it.remoteId == remoteId }
-        if (updated.size != current.size) {
-            persistLocked(updated)
+        ensureLoadedLocked()
+        val origin = activeOrigin
+        val updated = allItems.filterNot { it.remoteId == remoteId && matchesOrigin(it, origin) }
+        if (updated.size != allItems.size) {
+            persistAllLocked(updated)
         }
     }
 
     fun clearPending() = synchronized(lock) {
-        val current = _items.value
-        val updated = current.filter { it.status == DownloadQueueStatus.FAILED }
-        if (updated.size != current.size) {
-            persistLocked(updated)
+        ensureLoadedLocked()
+        val origin = activeOrigin
+        val updated = allItems.filterNot { matchesOrigin(it, origin) && it.status != DownloadQueueStatus.FAILED }
+        if (updated.size != allItems.size) {
+            persistAllLocked(updated)
         }
     }
 
     fun clearAll() = synchronized(lock) {
-        if (_items.value.isNotEmpty()) {
-            persistLocked(emptyList())
+        ensureLoadedLocked()
+        val origin = activeOrigin
+        val updated = allItems.filterNot { matchesOrigin(it, origin) }
+        if (updated.size != allItems.size) {
+            persistAllLocked(updated)
         }
     }
 
@@ -283,20 +344,58 @@ class DownloadQueueStore(
 
     fun consumeNeedsDrain(): Boolean = needsDrain.getAndSet(false)
 
+    private fun ensureLoadedLocked() {
+        if (diskLoaded) return
+        val fromDisk = readLocked()
+        val origin = activeOrigin
+        var migrated = false
+        allItems = if (origin != null) {
+            fromDisk.map { item ->
+                if (item.serverOrigin.isNullOrBlank()) {
+                    migrated = true
+                    item.copy(serverOrigin = origin)
+                } else {
+                    item
+                }
+            }
+        } else {
+            fromDisk
+        }
+        diskLoaded = true
+        if (migrated) {
+            persistAllLocked(allItems)
+        } else {
+            publishActiveLocked()
+        }
+    }
+
+    private fun matchesOrigin(item: DownloadQueueItem, origin: String?): Boolean =
+        origin == null || item.serverOrigin == origin
+
+    private fun activeItemsLocked(): List<DownloadQueueItem> {
+        val origin = activeOrigin
+        return if (origin == null) allItems else allItems.filter { it.serverOrigin == origin }
+    }
+
+    private fun publishActiveLocked() {
+        _items.value = activeItemsLocked()
+    }
+
     private inline fun updateItemLocked(
         remoteId: String,
         persistToDisk: Boolean,
         transform: (DownloadQueueItem) -> DownloadQueueItem,
     ) {
-        val current = _items.value
-        val idx = current.indexOfFirst { it.remoteId == remoteId }
+        val origin = activeOrigin
+        val idx = allItems.indexOfFirst { it.remoteId == remoteId && matchesOrigin(it, origin) }
         if (idx < 0) return
-        val mutable = current.toMutableList()
+        val mutable = allItems.toMutableList()
         mutable[idx] = transform(mutable[idx])
         if (persistToDisk) {
-            persistLocked(mutable)
+            persistAllLocked(mutable)
         } else {
-            _items.value = mutable
+            allItems = mutable
+            publishActiveLocked()
         }
     }
 
@@ -305,8 +404,9 @@ class DownloadQueueStore(
         json.decodeFromString(serializer, queueFile.readText())
     }.getOrElse { emptyList() }
 
-    private fun persistLocked(list: List<DownloadQueueItem>) {
-        _items.value = list
+    private fun persistAllLocked(list: List<DownloadQueueItem>) {
+        allItems = list
+        publishActiveLocked()
         runCatching {
             queueFile.parentFile?.mkdirs()
             val tmp = File(queueFile.parentFile, "${queueFile.name}.tmp")

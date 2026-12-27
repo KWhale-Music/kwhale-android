@@ -30,8 +30,8 @@ import org.dueattendant149.kwhale.SettingsStore
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class QueuePrefetcher(
     context: Context,
-    private val cache: Cache,
-    upstreamFactory: DataSource.Factory,
+    private val cacheProvider: () -> Cache?,
+    private val upstreamFactoryProvider: () -> DataSource.Factory,
     private val settings: SettingsStore,
     private val player: Player,
 ) : Player.Listener {
@@ -46,11 +46,6 @@ class QueuePrefetcher(
     @Volatile
     private var lastWindow: String? = null
 
-    private val prefetchFactory = CacheDataSource.Factory()
-        .setCache(cache)
-        .setUpstreamDataSourceFactory(upstreamFactory)
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-
     init {
         player.addListener(this)
         schedule()
@@ -62,6 +57,16 @@ class QueuePrefetcher(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         schedule()
+    }
+
+    fun onSettingChanged() {
+        lastWindow = null
+        if (!settings.prefetchEnabled || settings.cacheLimitMb <= 0) {
+            job?.cancel()
+            activeWriter?.cancel()
+        } else {
+            schedule()
+        }
     }
 
     fun release() {
@@ -133,6 +138,11 @@ class QueuePrefetcher(
                     .setKey(key)
                     .setLength(limit)
                     .build()
+                val cache = cacheProvider() ?: return@launch
+                val prefetchFactory = CacheDataSource.Factory()
+                    .setCache(cache)
+                    .setUpstreamDataSourceFactory(upstreamFactoryProvider())
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 val writer = CacheWriter(
                     prefetchFactory.createDataSourceForDownloading(),
                     dataSpec,

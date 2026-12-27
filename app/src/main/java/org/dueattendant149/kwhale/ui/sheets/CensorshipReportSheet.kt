@@ -69,8 +69,8 @@ private val censorshipReasons = listOf(
     ),
     CensorshipReason(
         key = "bad_quality",
-        title = "Плохое качество",
-        subtitle = "Искажения, обрыв, низкий битрейт",
+        title = "Неверные метаданные",
+        subtitle = "Неправильное название, артист, обложка или звук",
         icon = Icons.Rounded.GraphicEq,
     ),
 )
@@ -84,12 +84,15 @@ fun CensorshipReportSheet(
     seed: String,
     alreadyReported: Boolean,
     busy: Boolean = false,
+    initialReason: String = "censored",
+    initialComment: String = "",
     onSubmit: (reason: String, comment: String) -> Unit,
     onCancelReport: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    var selectedReason by remember(title, artist) { mutableStateOf("censored") }
-    var comment by remember(title, artist) { mutableStateOf("") }
+    val validInitialReason = if (censorshipReasons.any { it.key == initialReason }) initialReason else "censored"
+    var selectedReason by remember(title, artist, alreadyReported, validInitialReason) { mutableStateOf(validInitialReason) }
+    var comment by remember(title, artist, alreadyReported, initialComment) { mutableStateOf(initialComment) }
     val reducedMotion = rememberReducedMotionEnabled()
 
     ExpressiveModalBottomSheet(onDismissRequest = onDismiss) {

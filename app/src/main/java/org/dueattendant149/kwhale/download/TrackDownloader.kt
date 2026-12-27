@@ -12,12 +12,15 @@ import androidx.core.app.NotificationCompat
 import androidx.work.ForegroundInfo
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.R
+import org.dueattendant149.kwhale.player.PlaybackCache
 import java.io.File
 
 internal class DurationMismatchException(
     expectedSec: Int,
     measuredSec: Int,
 ) : IllegalStateException("Audio duration mismatch (expected ${expectedSec}s, got ${measuredSec}s)")
+
+internal class InvalidAudioException(message: String) : IllegalStateException(message)
 
 /**
  * Shared download + media-integrity + foreground-notification utilities used by
@@ -26,11 +29,17 @@ internal class DurationMismatchException(
 internal object TrackDownloader {
     const val NOTIFICATION_ID = 4101
     private const val CHANNEL_ID = "kwhale_downloads"
+    private const val MIN_AUDIO_BYTES = 1024L
 
     // Mirror of server services/downloader.py: rows with junk preview
     // durations (<= 40 s canonical) cannot judge content identity.
     private const val MIN_RELIABLE_DURATION_SEC = 40
     private const val DURATION_TOLERANCE_SEC = 30
+
+    private data class AudioProbe(
+        val durationSec: Int,
+        val hasAudio: Boolean,
+    )
 
     suspend fun downloadAndVerify(
         context: Context,
@@ -45,9 +54,11 @@ internal object TrackDownloader {
         onProgress: (percent: Int) -> Unit,
     ): DownloadedTrack {
         val store = app.downloads
+        val origin = normalizeServerOrigin(app.api.config.baseUrl)
         val safeId = remoteId.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val dir = store.downloadsDir(context)
+        val dir = store.downloadsDirFor(context, origin)
         val tempDest = File(dir, "$safeId.part")
+        var backupDest: File? = null
         try {
             val reqQuality = app.settings.downloadQuality.lowercase()
             val mime = app.api.downloadTrack(
@@ -64,23 +75,54 @@ internal object TrackDownloader {
                 quality = reqQuality,
                 bypassEdge = replaceExisting || app.replacedTracks.shouldBypassEdge(remoteId),
             )
-            val ext = extForMime(mime)
-            val finalDest = File(dir, "$safeId.$ext")
-            if (finalDest.exists()) finalDest.delete()
-            if (!tempDest.renameTo(finalDest)) {
-                tempDest.copyTo(finalDest, overwrite = true)
-                tempDest.delete()
+            val cleanMime = mime?.substringBefore(";")?.trim()?.lowercase()
+            if (cleanMime != null && (cleanMime.startsWith("text/") || cleanMime == "application/json" || cleanMime == "application/xhtml+xml")) {
+                throw InvalidAudioException("Server returned non-audio content ($cleanMime)")
+            }
+            if (!tempDest.isFile || tempDest.length() < MIN_AUDIO_BYTES) {
+                throw InvalidAudioException("Downloaded audio file is empty or too small (${tempDest.length()} bytes)")
+            }
+
+            // Probe and verify BEFORE touching any existing valid offline file.
+            val probe = probeAudioFile(tempDest)
+            if (!probe.hasAudio && probe.durationSec <= 0) {
+                throw InvalidAudioException("Downloaded file is not recognized as valid audio")
             }
 
             // Content identity check: skip duration gate on intentional version replacement
             // (wrong_version fixes legitimately change track duration beyond tolerance).
-            val measuredSec = measuredDurationSec(finalDest)
-            if (!replaceExisting && measuredSec > 0 && durationSec > MIN_RELIABLE_DURATION_SEC &&
-                kotlin.math.abs(measuredSec - durationSec) > DURATION_TOLERANCE_SEC
+            if (!replaceExisting && probe.durationSec > 0 && durationSec > MIN_RELIABLE_DURATION_SEC &&
+                kotlin.math.abs(probe.durationSec - durationSec) > DURATION_TOLERANCE_SEC
             ) {
-                finalDest.delete()
-                throw DurationMismatchException(durationSec, measuredSec)
+                throw DurationMismatchException(durationSec, probe.durationSec)
             }
+
+            val ext = extForMime(cleanMime)
+            val finalDest = File(dir, "$safeId.$ext")
+            val hadExisting = finalDest.exists()
+            if (hadExisting) {
+                val backup = File(dir, "$safeId.$ext.bak")
+                if (backup.exists()) backup.delete()
+                if (!finalDest.renameTo(backup)) {
+                    finalDest.copyTo(backup, overwrite = true)
+                    finalDest.delete()
+                }
+                backupDest = backup
+            }
+            try {
+                if (!tempDest.renameTo(finalDest)) {
+                    tempDest.copyTo(finalDest, overwrite = true)
+                    tempDest.delete()
+                }
+            } catch (replaceErr: Throwable) {
+                if (backupDest != null && backupDest.exists()) {
+                    if (finalDest.exists()) finalDest.delete()
+                    backupDest.renameTo(finalDest)
+                }
+                throw replaceErr
+            }
+            backupDest?.delete()
+            backupDest = null
 
             val saved = DownloadedTrack(
                 remoteId = remoteId,
@@ -89,9 +131,10 @@ internal object TrackDownloader {
                 artist = artist,
                 filePath = finalDest.absolutePath,
                 coverUrl = coverUrl,
-                durationSec = if (measuredSec > 0) measuredSec else durationSec,
-                mimeType = mime?.substringBefore(";")?.lowercase() ?: "audio/mpeg",
+                durationSec = if (probe.durationSec > 0) probe.durationSec else durationSec,
+                mimeType = cleanMime ?: "audio/mpeg",
                 bytes = finalDest.length(),
+                serverOrigin = origin,
             )
             store.save(saved)
             app.replacedTracks.markLocalRefreshed(remoteId)
@@ -106,10 +149,15 @@ internal object TrackDownloader {
                     ?.forEach { stale -> stale.delete() }
             }
             // Avoid keeping a duplicate streaming cache entry once permanently downloaded.
-            runCatching { org.dueattendant149.kwhale.player.PlaybackCache.get(context, app.settings.cacheLimitMb).evictTrack(remoteId) }
+            runCatching {
+                PlaybackCache.getOrNull()?.evictTrack(remoteId, origin)
+            }
             return saved
         } catch (t: Throwable) {
             tempDest.delete()
+            backupDest?.let { b ->
+                if (b.exists()) b.delete()
+            }
             throw t
         }
     }
@@ -162,15 +210,17 @@ internal object TrackDownloader {
         }
     }
 
-    private fun measuredDurationSec(file: File): Int {
+    private fun probeAudioFile(file: File): AudioProbe {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
             val ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
-            (ms / 1000L).toInt()
+            val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+                .equals("yes", ignoreCase = true)
+            AudioProbe(durationSec = (ms / 1000L).toInt(), hasAudio = hasAudio)
         } catch (_: Exception) {
-            0
+            AudioProbe(durationSec = 0, hasAudio = false)
         } finally {
             runCatching { retriever.release() }
         }

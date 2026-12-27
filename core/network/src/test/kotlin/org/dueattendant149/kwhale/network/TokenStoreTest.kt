@@ -58,9 +58,12 @@ class TokenStoreTest {
     private class XorCipher : SessionCipher {
         var keyResetCount = 0
         var corruptNextDecrypt = false
+        var failEncrypt = false
 
-        override fun encrypt(plain: ByteArray): ByteArray =
-            ByteArray(plain.size) { i -> (plain[i].toInt() xor 0x5A).toByte() }
+        override fun encrypt(plain: ByteArray): ByteArray {
+            if (failEncrypt) throw GeneralSecurityException("keystore failure")
+            return ByteArray(plain.size) { i -> (plain[i].toInt() xor 0x5A).toByte() }
+        }
 
         override fun decrypt(blob: ByteArray): ByteArray {
             if (corruptNextDecrypt) {
@@ -133,5 +136,19 @@ class TokenStoreTest {
         assertNull(storage.encryptedValue)
         assertNull(storage.legacyPlainValue)
         assertTrue(storage.legacyDeleted)
+    }
+
+    @Test
+    fun saveThrowsAndPreservesLegacyAndDiskWhenEncryptFails() {
+        val storage = FakeStorage(encryptedValue = "existing-enc", legacyPlainValue = "legacy-plain")
+        val cipher = XorCipher().apply { failEncrypt = true }
+        val store = EncryptedTokenStore(storage, cipher, json)
+
+        val failed = runCatching { store.save(sampleSession) }.exceptionOrNull()
+        assertTrue(failed is IllegalStateException)
+        assertEquals("existing-enc", storage.encryptedValue)
+        assertEquals("legacy-plain", storage.legacyPlainValue)
+        assertFalse(storage.legacyDeleted)
+        assertEquals(1, cipher.keyResetCount)
     }
 }

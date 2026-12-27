@@ -215,10 +215,8 @@ class EncryptedTokenStore internal constructor(
             } catch (_: GeneralSecurityException) {
                 cipher.resetKey()
                 runCatching { cipher.encrypt(raw) }.getOrNull()
-            }
-            if (encrypted != null) {
-                storage.putEncrypted(Base64.getEncoder().encodeToString(encrypted))
-            }
+            } ?: throw IllegalStateException("Failed to encrypt session")
+            storage.putEncrypted(Base64.getEncoder().encodeToString(encrypted))
             if (storage.hasLegacyPlain()) {
                 storage.clearAndDeleteLegacy()
             }

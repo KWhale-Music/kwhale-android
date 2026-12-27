@@ -11,6 +11,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -48,6 +49,10 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
     private var prefetcher: QueuePrefetcher? = null
+    private var cacheLimitListener: (() -> Unit)? = null
+    private val mediaFactoryLock = Any()
+    private var cachedMediaConfigEpoch: Long = -1L
+    private var cachedUpstreamFactory: DataSource.Factory? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Current track straight from ExoPlayer — independent of UI MediaController/QueuePlanner. */
@@ -77,9 +82,10 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        val app = application as KwhaleApp
+    private fun currentUpstreamFactory(app: KwhaleApp): DataSource.Factory = synchronized(mediaFactoryLock) {
+        val epoch = app.mediaConfigEpoch
+        val existing = cachedUpstreamFactory
+        if (existing != null && cachedMediaConfigEpoch == epoch) return existing
         val mediaClient = app.api.newMediaHttpClientBuilder().build()
         val httpFactory = AuthHttpDataSourceFactory(
             tokenProvider = { app.api.session()?.accessToken },
@@ -90,20 +96,35 @@ class PlaybackService : MediaSessionService() {
             shouldBypassEdgeForUri = { uri -> app.replacedTracks.shouldBypassStreamUri(uri.toString()) },
             delegate = OkHttpDataSource.Factory(mediaClient),
         )
-        val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
-        val playbackCache = PlaybackCache.get(this, app.settings.cacheLimitMb)
+        val upstream = DefaultDataSource.Factory(this, httpFactory)
+        cachedUpstreamFactory = upstream
+        cachedMediaConfigEpoch = epoch
+        upstream
+    }
 
-        val cachedFactory = CacheDataSource.Factory()
-            .setCache(playbackCache.cache)
-            .setUpstreamDataSourceFactory(upstreamFactory)
-            // A full/corrupt cache or unset-length stream (e.g. WebM Opus) must never stall playback.
-            .setFlags(
-                CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR or
-                    CacheDataSource.FLAG_IGNORE_CACHE_FOR_UNSET_LENGTH_REQUESTS,
-            )
+    override fun onCreate() {
+        super.onCreate()
+        val app = application as KwhaleApp
+        val dynamicRemoteFactory = DataSource.Factory {
+            val upstream = currentUpstreamFactory(app)
+            if (app.settings.cacheLimitMb <= 0) {
+                upstream.createDataSource()
+            } else {
+                val playbackCache = PlaybackCache.get(this, app.settings.cacheLimitMb)
+                CacheDataSource.Factory()
+                    .setCache(playbackCache.cache)
+                    .setUpstreamDataSourceFactory(upstream)
+                    // A full/corrupt cache or unset-length stream (e.g. WebM Opus) must never stall playback.
+                    .setFlags(
+                        CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR or
+                            CacheDataSource.FLAG_IGNORE_CACHE_FOR_UNSET_LENGTH_REQUESTS,
+                    )
+                    .createDataSource()
+            }
+        }
 
         val dataSourceFactory = SchemeRoutingDataSourceFactory(
-            cached = if (app.settings.cacheLimitMb > 0) cachedFactory else upstreamFactory,
+            cached = dynamicRemoteFactory,
             direct = DefaultDataSource.Factory(this),
         )
         val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(4) {
@@ -137,11 +158,16 @@ class PlaybackService : MediaSessionService() {
 
         prefetcher = QueuePrefetcher(
             context = this,
-            cache = playbackCache.cache,
-            upstreamFactory = upstreamFactory,
+            cacheProvider = {
+                if (app.settings.cacheLimitMb > 0) PlaybackCache.get(this, app.settings.cacheLimitMb).cache else null
+            },
+            upstreamFactoryProvider = { currentUpstreamFactory(app) },
             settings = app.settings,
             player = exoPlayer,
         )
+        val listener: () -> Unit = { prefetcher?.onSettingChanged() }
+        cacheLimitListener = listener
+        app.onCacheLimitChanged = listener
 
         val sessionActivity = PendingIntent.getActivity(
             this,
@@ -334,6 +360,7 @@ class PlaybackService : MediaSessionService() {
     private fun buildMediaItemForRestore(app: KwhaleApp, track: Track, quality: String): MediaItem? {
         val rid = track.remoteId?.takeIf { it.isNotBlank() }
         val stream = track.streamUrl?.takeIf { it.isNotBlank() }
+        val origin = app.api.config.baseUrl
         return when {
             rid != null -> {
                 val local = app.downloads.get(rid)?.takeIf { d ->
@@ -343,7 +370,7 @@ class PlaybackService : MediaSessionService() {
                     mediaItemWithExtras(
                         mediaId = track.id.toString(),
                         uri = local.uri().toString(),
-                        cacheKey = PlaybackCache.cacheKey(rid, "local"),
+                        cacheKey = PlaybackCache.cacheKey(rid, "local", origin),
                         remoteId = rid,
                         title = track.title,
                         artist = track.artist,
@@ -353,7 +380,7 @@ class PlaybackService : MediaSessionService() {
                     mediaItemWithExtras(
                         mediaId = track.id.toString(),
                         uri = app.api.streamUrl(rid, quality),
-                        cacheKey = PlaybackCache.cacheKey(rid, quality),
+                        cacheKey = PlaybackCache.cacheKey(rid, quality, origin),
                         remoteId = rid,
                         title = track.title,
                         artist = track.artist,
@@ -493,6 +520,11 @@ class PlaybackService : MediaSessionService() {
             WidgetStatePublisher.scheduleSnapshot(applicationContext, finalSnapshot, debounceMs = 0L)
         }
         exoPlayer?.removeListener(exoStateListener)
+        val app = application as KwhaleApp
+        if (app.onCacheLimitChanged === cacheLimitListener) {
+            app.onCacheLimitChanged = null
+        }
+        cacheLimitListener = null
         serviceScope.cancel()
         prefetcher?.release()
         prefetcher = null

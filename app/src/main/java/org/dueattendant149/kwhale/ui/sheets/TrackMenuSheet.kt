@@ -308,6 +308,7 @@ fun TrackMenuSheet(
 
     if (showCensorshipSheet) {
         val ui = track.toUi(app.api)
+        val draft = app.reactions.censorshipDraft(track.id)
         CensorshipReportSheet(
             title = track.title,
             artist = track.artistLine(),
@@ -315,6 +316,8 @@ fun TrackMenuSheet(
             seed = track.title,
             alreadyReported = censorshipReported,
             busy = censorshipBusy,
+            initialReason = draft?.reason ?: "censored",
+            initialComment = draft?.comment ?: "",
             onSubmit = { reason, comment ->
                 showCensorshipSheet = false
                 app.reactions.updateCensorshipReport(

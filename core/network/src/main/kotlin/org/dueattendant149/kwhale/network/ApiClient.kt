@@ -82,6 +82,24 @@ class ApiClient(
         .build()
 
     private val refreshLock = Any()
+    private val sessionLock = Any()
+
+    @Volatile
+    private var sessionEpoch = 0L
+
+    fun saveSession(session: Session) {
+        synchronized(sessionLock) {
+            sessionEpoch++
+            tokenStore.save(session)
+        }
+    }
+
+    fun clearSession() {
+        synchronized(sessionLock) {
+            sessionEpoch++
+            tokenStore.clear()
+        }
+    }
 
     /** Separate dispatcher so cold covers never starve API/search requests. */
     fun imageClientBuilder(): OkHttpClient.Builder = plainClient.newBuilder()
@@ -432,7 +450,10 @@ class ApiClient(
     }
 
     private fun refreshBlocking(): Session? {
-        val current = tokenStore.load() ?: return null
+        val (current, expectedEpoch) = synchronized(sessionLock) {
+            tokenStore.load() to sessionEpoch
+        }
+        if (current == null) return null
         val body = json.encodeToString(RefreshRequest.serializer(), RefreshRequest(current.refreshToken))
         val request = buildRequest("POST", "/auth/refresh", body, emptyMap())
         return try {
@@ -440,7 +461,11 @@ class ApiClient(
                 when {
                     // Refresh token invalid/revoked: the session is genuinely over.
                     response.code == 401 || response.code == 403 -> {
-                        tokenStore.clear()
+                        synchronized(sessionLock) {
+                            if (sessionEpoch == expectedEpoch) {
+                                tokenStore.clear()
+                            }
+                        }
                         null
                     }
                     // Transient server failure (5xx/429/...): keep the stored session.
@@ -449,7 +474,10 @@ class ApiClient(
                         val text = response.body?.string().orEmpty()
                         val auth = json.decodeFromString(AuthResponse.serializer(), text)
                         val session = auth.toSession()
-                        tokenStore.save(session)
+                        synchronized(sessionLock) {
+                            if (sessionEpoch != expectedEpoch) return null
+                            tokenStore.save(session)
+                        }
                         session
                     }
                 }

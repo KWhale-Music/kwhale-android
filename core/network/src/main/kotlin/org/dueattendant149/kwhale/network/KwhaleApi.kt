@@ -67,8 +67,8 @@ class KwhaleApi(
     /** Proactively refresh the session before expiry on media stream opens. */
     fun ensureFreshSession(minTtlSec: Long = 60L): Session? =
         client.ensureFreshSession(minTtlSec)
-    fun saveSession(session: Session) = tokenStore.save(session)
-    fun clearSession() = tokenStore.clear()
+    fun saveSession(session: Session) = client.saveSession(session)
+    fun clearSession() = client.clearSession()
 
     // ---- auth -------------------------------------------------------------
 
@@ -84,7 +84,7 @@ class KwhaleApi(
             RegisterRequest(email, password, displayName, inviteToken, deviceId),
         )
         val auth = client.post("/auth/register", body, AuthResponse.serializer())
-        return auth.toSession().also(tokenStore::save)
+        return auth.toSession().also(client::saveSession)
     }
 
     suspend fun login(
@@ -97,7 +97,7 @@ class KwhaleApi(
             LoginRequest(email, password, deviceId),
         )
         val auth = client.post("/auth/login", body, AuthResponse.serializer())
-        return auth.toSession().also(tokenStore::save)
+        return auth.toSession().also(client::saveSession)
     }
 
     suspend fun logout() {
@@ -111,7 +111,7 @@ class KwhaleApi(
                 client.postUnit("/auth/logout", body)
             }
         } finally {
-            tokenStore.clear()
+            client.clearSession()
         }
     }
 

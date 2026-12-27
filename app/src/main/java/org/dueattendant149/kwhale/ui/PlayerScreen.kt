@@ -560,6 +560,7 @@ fun PlayerScreen(
             inactiveColor = palette.trackInactive,
             timeColor = palette.onBackgroundMuted,
             onSeek = app.player::seekTo,
+            thumbBorderColor = palette.background,
         )
 
         Spacer(Modifier.height(22.dp))
@@ -920,6 +921,7 @@ fun PlayerScreen(
         }
 
         if (censorshipSheetOpen) {
+            val draft = app.reactions.censorshipDraft(track.remoteId)
             CensorshipReportSheet(
                 title = track.title,
                 artist = track.artist,
@@ -927,6 +929,8 @@ fun PlayerScreen(
                 seed = track.title,
                 alreadyReported = censorshipReported,
                 busy = censorshipBusy,
+                initialReason = draft?.reason ?: "censored",
+                initialComment = draft?.comment ?: "",
                 onSubmit = { reason, comment ->
                     if (track.remoteId.isNullOrBlank()) {
                         censorshipSheetOpen = false

@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         app = application as KwhaleApp
+        super.onCreate(savedInstanceState)
         openQueue = intent.getBooleanExtra(EXTRA_OPEN_QUEUE, false)
         openPlayer = intent.getBooleanExtra(EXTRA_OPEN_PLAYER, false)
         pendingDeepLink = extractDeepLink(intent)
@@ -59,7 +60,6 @@ class MainActivity : ComponentActivity() {
             return
         }
         app.syncCacheUserScopeFromSession(session)
-        super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestNotificationPermission()
 
@@ -131,11 +131,8 @@ class MainActivity : ComponentActivity() {
             runCatching { app.player.stop() }
             runCatching { app.api.logout() }
             app.settings.loggedIn = false
-            app.library.clear()
-            app.cache.clearAll()
-            app.seenMixImpressions.clear()
-            app.syncCacheUserScope()
-            app.widgetSnapshot.clear()
+            app.clearSessionData()
+            app.syncCacheUserScopeFromSession(null)
             try {
                 WidgetStatePublisher.publishEmpty(this@MainActivity)
             } catch (ce: kotlinx.coroutines.CancellationException) {

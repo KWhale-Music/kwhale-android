@@ -49,6 +49,12 @@ class ReplacedTrackStore(private val prefs: SharedPreferences) {
         }
     }
 
+    fun clear() {
+        synchronized(lock) {
+            prefs.edit().clear().commit()
+        }
+    }
+
     /** Filter entries strictly newer than the stored watermark (oldest first). */
     suspend fun filterUnseen(entries: List<ReplacedTrackEntry>): List<ReplacedTrackEntry> =
         withContext(Dispatchers.Default) {

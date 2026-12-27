@@ -27,6 +27,7 @@ import org.dueattendant149.kwhale.download.DownloadObserver
 import org.dueattendant149.kwhale.download.DownloadQueueStore
 import org.dueattendant149.kwhale.download.DownloadStore
 import org.dueattendant149.kwhale.download.Downloads
+import org.dueattendant149.kwhale.download.normalizeServerOrigin
 import org.dueattendant149.kwhale.model.Track
 import java.io.File
 import org.dueattendant149.kwhale.network.ApiConfig
@@ -107,6 +108,15 @@ class KwhaleApp : Application() {
     lateinit var replacedTracks: ReplacedTrackStore
         private set
 
+    @Volatile
+    var mediaConfigEpoch: Long = 0L
+        private set
+
+    @Volatile
+    var onCacheLimitChanged: (() -> Unit)? = null
+
+    private val scopeEpoch = java.util.concurrent.atomic.AtomicLong(0L)
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onTrimMemory(level: Int) {
@@ -121,7 +131,12 @@ class KwhaleApp : Application() {
         cache = ContentCache(this)
         settings = SettingsStore(this)
         downloads = DownloadStore(this)
-        downloadQueue = DownloadQueueStore(File(filesDir, "download-queue-v1.json"), deferLoad = true)
+        downloads.setActiveOrigin(settings.apiBaseUrl)
+        downloadQueue = DownloadQueueStore(
+            queueFile = File(filesDir, "download-queue-v1.json"),
+            deferLoad = true,
+            initialOrigin = settings.apiBaseUrl,
+        )
         downloadQueue.hydrateAsync(appScope)
         widgetSnapshot = PlayerSnapshotStore(this)
         replacedTracks = ReplacedTrackStore(this)
@@ -134,7 +149,14 @@ class KwhaleApp : Application() {
         )
         cache.onLibraryInvalidated = { library.markStale() }
         cache.onCollectionsInvalidated = { library.markCollectionsStale() }
-        player = Media3Player(this, appScope, downloads, events, settings, apiProvider = { api })
+        player = Media3Player(
+            context = this,
+            scope = appScope,
+            downloads = downloads,
+            eventsProvider = { events },
+            settings = settings,
+            apiProvider = { api },
+        )
         downloadObserver = DownloadObserver(downloads, downloadQueue, appScope)
         reactions = TrackReactionStore(
             gateway = ApiReactionGateway(apiProvider = { api }, eventsProvider = { events }),
@@ -184,51 +206,111 @@ class KwhaleApp : Application() {
         val offlineIds = offlineTracks.map { it.first }.toSet()
         replacedTracks.prepareReplacements(fresh, offlineRemoteIds = offlineIds)
 
-        withContext(Dispatchers.IO) {
-            runCatching { PlaybackCache.get(this@KwhaleApp, settings.cacheLimitMb) }
-                .onSuccess { pc ->
-                    for (e in fresh) runCatching { pc.evictTrack(e.trackId) }
-                }
+        val origin = normalizeServerOrigin(api.config.baseUrl)
+        val cacheRequired = settings.cacheLimitMb > 0
+        val pc = if (cacheRequired) {
+            withContext(Dispatchers.IO) {
+                runCatching { PlaybackCache.get(this@KwhaleApp, settings.cacheLimitMb) }.getOrNull()
+            }
+        } else {
+            PlaybackCache.getOrNull()
+        }
+        val offlineById = offlineTracks.toMap()
+        val contiguousHandled = mutableListOf<ReplacedTrackEntry>()
+        for (e in fresh) {
+            val evictOk = when {
+                cacheRequired && pc == null -> false
+                pc != null -> withContext(Dispatchers.IO) { pc.evictTrack(e.trackId, origin) }
+                else -> true
+            }
+            val offlineTrack = offlineById[e.trackId]
+            val enqueueOk = if (offlineTrack != null) {
+                runCatching { Downloads.enqueue(this@KwhaleApp, offlineTrack, replaceExisting = true) }.isSuccess
+            } else {
+                true
+            }
+            if (evictOk && enqueueOk) {
+                contiguousHandled.add(e)
+            } else {
+                break
+            }
         }
 
-        for ((_, track) in offlineTracks) {
-            runCatching { Downloads.enqueue(this@KwhaleApp, track, replaceExisting = true) }
-        }
+        replacedTracks.markHandled(contiguousHandled)
+    }
 
-        replacedTracks.markHandled(fresh)
+    fun applyCacheLimit(mb: Int) {
+        settings.cacheLimitMb = mb
+        if (mb > 0) {
+            appScope.launch(Dispatchers.IO) {
+                PlaybackCache.applyLimit(this@KwhaleApp, mb)
+            }
+        }
+        onCacheLimitChanged?.invoke()
+    }
+
+    fun clearSessionData() {
+        if (::reactions.isInitialized) reactions.clear()
+        searchSession.clear()
+        if (::events.isInitialized) events.clearPendingAndReset()
+        if (::library.isInitialized) library.clear()
+        if (::cache.isInitialized) cache.clearAll()
+        seenMixImpressions.clear()
+        if (::replacedTracks.isInitialized) replacedTracks.clear()
+        if (::widgetSnapshot.isInitialized) widgetSnapshot.clear()
     }
 
     fun reconfigureApi(newBaseUrl: String) {
+        val prevOrigin = normalizeServerOrigin(settings.apiBaseUrl)
+        val nextOrigin = normalizeServerOrigin(newBaseUrl)
         if (::events.isInitialized) {
+            events.clearPendingAndReset()
             events.close()
         }
         if (::api.isInitialized) {
             api.close()
         }
+        _serverConfig.value = null
         settings.apiBaseUrl = newBaseUrl
-        library.clear()
-        cache.clearAll()
-        seenMixImpressions.clear()
+        if (prevOrigin != nextOrigin) {
+            downloads.setActiveOrigin(newBaseUrl)
+            downloadQueue.setActiveOrigin(newBaseUrl)
+        }
+        clearSessionData()
+        mediaConfigEpoch++
         initApiAndEvents(settings.apiBaseUrl)
     }
 
     fun syncCacheUserScopeFromSession(session: Session?) {
+        scopeEpoch.incrementAndGet()
         val uid = session?.user?.id?.takeIf { it.isNotBlank() }
+        val nextScope = if (uid != null) "u$uid" else "anon"
+        val changed = cache.userScope != nextScope
         settings.lastUserId = uid
-        cache.userScope = if (uid != null) "u$uid" else "anon"
+        cache.userScope = nextScope
+        if (changed && ::library.isInitialized) {
+            appScope.launch { library.preloadFromDisk() }
+        }
     }
 
     fun syncCacheUserScope() {
         // Use the non-secret cached user id immediately so Application.onCreate() never
         // blocks the main thread on Android Keystore IPC; reconcile asynchronously on IO.
+        val epoch = scopeEpoch.incrementAndGet()
         val cachedUid = settings.lastUserId
         cache.userScope = if (cachedUid != null) "u$cachedUid" else "anon"
         val currentApi = api
         appScope.launch(Dispatchers.IO) {
             val uid = runCatching { currentApi.tokenStore.load()?.user?.id?.takeIf { it.isNotBlank() } }.getOrNull()
-            if (uid != settings.lastUserId) {
+            if (scopeEpoch.get() != epoch || api !== currentApi) return@launch
+            val nextScope = if (uid != null) "u$uid" else "anon"
+            val changed = cache.userScope != nextScope
+            if (uid != settings.lastUserId || changed) {
                 settings.lastUserId = uid
-                cache.userScope = if (uid != null) "u$uid" else "anon"
+                cache.userScope = nextScope
+                if (changed && ::library.isInitialized) {
+                    library.preloadFromDisk()
+                }
             }
         }
     }

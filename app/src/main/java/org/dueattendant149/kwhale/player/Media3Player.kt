@@ -49,10 +49,12 @@ class Media3Player(
     private val context: Context,
     private val scope: CoroutineScope,
     private val downloads: DownloadStore,
-    private val events: EventTracker,
+    private val eventsProvider: () -> EventTracker,
     private val settings: SettingsStore,
     private val apiProvider: () -> org.dueattendant149.kwhale.network.KwhaleApi? = { null },
 ) {
+
+    private val events: EventTracker get() = eventsProvider()
 
     private val sessionToken = SessionToken(
         context,
@@ -249,7 +251,7 @@ class Media3Player(
                     if (!cacheKey.isNullOrBlank()) {
                         pc.removeKey(cacheKey)
                     } else if (!rid.isNullOrBlank()) {
-                        pc.removeKey(PlaybackCache.cacheKey(rid, targetStreamQuality()))
+                        pc.removeKey(PlaybackCache.cacheKey(rid, targetStreamQuality(), apiProvider()?.config?.baseUrl))
                     }
                 }
                 Log.i("KWhale", "recovery step 2 (evict cache + bypass) for $key ($reason)")
@@ -269,7 +271,7 @@ class Media3Player(
                 if (!rid.isNullOrBlank() && !originalUrl.isNullOrBlank() && idx in 0 until ctrl.mediaItemCount) {
                     errorRecoveryStep = 3
                     Log.i("KWhale", "recovery step 3 (fallback original) for $key ($reason)")
-                    val origKey = PlaybackCache.cacheKey(rid, "original")
+                    val origKey = PlaybackCache.cacheKey(rid, "original", apiProvider()?.config?.baseUrl)
                     val fallbackItem = buildMediaItem(track, originalUrl, origKey)
                     requestEdgeBypassOnRetry()
                     playRequestedAt = SystemClock.elapsedRealtime()
@@ -1195,6 +1197,7 @@ class Media3Player(
     private fun resolveUriAndCacheKey(track: Track, snap: MediaBuildSnapshot): Pair<Uri, String> {
         val rid = track.remoteId
         val desired = snap.desiredQuality
+        val origin = snap.api?.config?.baseUrl
         val fallbackStreamUrl = rid?.let { snap.api?.streamUrl(it, desired) }
             ?: track.streamUrl.orEmpty()
 
@@ -1207,12 +1210,12 @@ class Media3Player(
                     val mismatch = d.durationSec > 40 && track.durationSec > 40 &&
                         kotlin.math.abs(d.durationSec - track.durationSec) > 30
                     if (!mismatch && d.file().exists()) {
-                        return d.uri() to PlaybackCache.cacheKey(id, "local")
+                        return d.uri() to PlaybackCache.cacheKey(id, "local", origin)
                     }
                 }
             }
             downloads.localUriFor(track.streamUrl)?.let { uri ->
-                return uri to PlaybackCache.cacheKey(rid ?: track.id.toString(), "local")
+                return uri to PlaybackCache.cacheKey(rid ?: track.id.toString(), "local", origin)
             }
         }
 
@@ -1222,7 +1225,7 @@ class Media3Player(
             val desiredIdx = rank.indexOf(desired).coerceAtLeast(0)
             val preferred = if (snap.online) rank.subList(0, desiredIdx + 1) else rank
             for (q in preferred) {
-                val key = PlaybackCache.cacheKey(rid, q)
+                val key = PlaybackCache.cacheKey(rid, q, origin)
                 if (key in snap.cacheKeys && snap.cache.isFullyCached(key)) {
                     val url = snap.api?.streamUrl(rid, q) ?: fallbackStreamUrl
                     return Uri.parse(url) to key
@@ -1230,7 +1233,7 @@ class Media3Player(
             }
         }
 
-        val key = PlaybackCache.cacheKey(rid ?: track.id.toString(), desired)
+        val key = PlaybackCache.cacheKey(rid ?: track.id.toString(), desired, origin)
         return Uri.parse(fallbackStreamUrl) to key
     }
 

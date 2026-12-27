@@ -89,6 +89,25 @@ class TrackReactionStore(
     private val _censorshipInFlight = MutableStateFlow<Set<String>>(emptySet())
     val censorshipInFlight: StateFlow<Set<String>> = _censorshipInFlight.asStateFlow()
 
+    data class CensorshipDraft(
+        val reason: String,
+        val comment: String,
+    )
+
+    private val _censorshipDrafts = MutableStateFlow<Map<String, CensorshipDraft>>(emptyMap())
+    val censorshipDrafts: StateFlow<Map<String, CensorshipDraft>> = _censorshipDrafts.asStateFlow()
+
+    fun censorshipDraft(remoteId: String?): CensorshipDraft? =
+        remoteId?.let { _censorshipDrafts.value[it] }
+
+    fun clear() {
+        _likedOverrides.value = emptyMap()
+        _dislikedOverrides.value = emptyMap()
+        _censorshipOverrides.value = emptyMap()
+        _censorshipInFlight.value = emptySet()
+        _censorshipDrafts.value = emptyMap()
+    }
+
     fun isLiked(trackId: String, serverLiked: Boolean, overrides: Map<String, Boolean> = _likedOverrides.value): Boolean =
         overrides[trackId] ?: serverLiked
 
@@ -224,6 +243,9 @@ class TrackReactionStore(
         scope.launch {
             try {
                 gateway.reportCensorship(remoteId, positionMs?.coerceAtLeast(0L))
+                _censorshipDrafts.update { current ->
+                    if (remoteId in current) current else current + (remoteId to CensorshipDraft("censored", ""))
+                }
                 onSent()
             } catch (ce: CancellationException) {
                 throw ce
@@ -262,6 +284,9 @@ class TrackReactionStore(
                     reason = reason,
                     comment = comment,
                 )
+                _censorshipDrafts.update {
+                    it + (remoteId to CensorshipDraft(reason = reason, comment = comment?.trim().orEmpty()))
+                }
                 onSaved()
             } catch (ce: CancellationException) {
                 throw ce
@@ -284,6 +309,7 @@ class TrackReactionStore(
         scope.launch {
             try {
                 gateway.cancelCensorshipReport(remoteId)
+                _censorshipDrafts.update { it - remoteId }
                 onCancelled()
             } catch (ce: CancellationException) {
                 throw ce
