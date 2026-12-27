@@ -121,4 +121,16 @@ class QueuePlannerTest {
         assertEquals(8, planner.tracks.size)
         assertEquals((1L..3L).toSet() + (10L..14L).toSet(), planner.tracks.map { it.id }.toSet())
     }
+
+    @Test
+    fun `restoreQueue preserves exact order and index without reshuffling`() {
+        val items = (10L..15L).map { track(it) }
+        val planner = QueuePlanner(random = Random(3), initialShuffle = true)
+
+        assertTrue(planner.restoreQueue(items, startIndex = 3))
+        assertTrue(planner.shuffleEnabled)
+        assertEquals(items.map { it.id }, planner.tracks.map { it.id })
+        assertEquals(3, planner.currentIndex)
+        assertEquals(13L, planner.currentTrack?.id)
+    }
 }

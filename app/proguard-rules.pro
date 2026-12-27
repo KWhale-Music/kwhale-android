@@ -11,11 +11,7 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Media3 / ExoPlayer (reflection + media session)
--keep class androidx.media3.** { *; }
-
-# Glance appwidget
--keep class androidx.glance.** { *; }
+# Media3 and Glance ship their own consumer R8/ProGuard rules.
 
 # OkHttp / Coil
 -dontwarn okhttp3.**

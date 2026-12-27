@@ -1,5 +1,7 @@
 package org.dueattendant149.kwhale.ui.sheets
 
+import org.dueattendant149.kwhale.util.suspendRunCatching
+
 import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -7,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,12 +33,14 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import org.dueattendant149.kwhale.ui.components.KwhaleSnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +49,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
+import org.dueattendant149.kwhale.player.PlaybackPosition
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,18 +63,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.model.Track
 import org.dueattendant149.kwhale.network.model.LyricsLine
 import org.dueattendant149.kwhale.ui.components.EmptyState
 import org.dueattendant149.kwhale.ui.components.ErrorState
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LyricsSheet(
     app: KwhaleApp,
     track: Track,
-    positionMs: Long,
+    positionFlow: StateFlow<PlaybackPosition>,
     onDismiss: () -> Unit,
 ) {
+    val position by positionFlow.collectAsStateWithLifecycle()
+    val positionMs = position.positionMs
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -90,7 +102,7 @@ fun LyricsSheet(
         loading = true
         error = false
         scope.launch {
-            runCatching { app.api.lyrics(remoteId) }
+            suspendRunCatching { app.api.lyrics(remoteId) }
                 .onSuccess { lyrics ->
                     lines = lyrics.synced.filter { it.text.isNotBlank() }
                     plain = lyrics.plain
@@ -112,8 +124,9 @@ fun LyricsSheet(
         if (lines.isEmpty()) -1 else lines.indexOfLast { it.startMs <= positionMs }
     }
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(isDragged) {
+        if (isDragged) {
             followPlayback = false
         }
     }
@@ -157,13 +170,13 @@ fun LyricsSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                    .padding(horizontal = KwhaleSpacing.gutter, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = "Текст песни",
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
                     )
                     Text(
                         text = "${track.title} · ${track.artist}",
@@ -172,13 +185,14 @@ fun LyricsSheet(
                     )
                 }
                 if (fullText.isNotEmpty()) {
-                    IconButton(onClick = {
+                    FilledTonalIconButton(onClick = {
                         clipboard.setText(AnnotatedString(fullText))
                         scope.launch { snackbarHostState.showSnackbar("Текст скопирован") }
                     }) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать текст")
                     }
-                    IconButton(onClick = {
+                    Spacer(Modifier.width(6.dp))
+                    FilledTonalIconButton(onClick = {
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, "${track.artist} — ${track.title}\n\n$fullText")
@@ -198,7 +212,7 @@ fun LyricsSheet(
                             .padding(32.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator()
+                        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator()
                     }
                 }
                 error -> {
@@ -219,9 +233,13 @@ fun LyricsSheet(
                             contentPadding = PaddingValues(vertical = 80.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp),
+                                .padding(horizontal = KwhaleSpacing.gutter),
                         ) {
-                            itemsIndexed(lines) { index, line ->
+                            itemsIndexed(
+                                items = lines,
+                                key = { index, line -> "${line.startMs}:$index" },
+                                contentType = { _, _ -> "lyric_line" },
+                            ) { index, line ->
                                 val active = index == activeIndex
                                 // Same type style for every line — changing the font
                                 // size on activation re-laid out the whole list and
@@ -292,7 +310,7 @@ fun LyricsSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .padding(20.dp)
+                            .padding(KwhaleSpacing.gutter)
                             .verticalScroll(rememberScrollState()),
                     )
                 }
@@ -306,11 +324,9 @@ fun LyricsSheet(
             }
         }
 
-        SnackbarHost(
+        KwhaleSnackbarHost(
             hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 }

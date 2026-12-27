@@ -44,10 +44,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         app = application as KwhaleApp
+        super.onCreate(savedInstanceState)
         openQueue = intent.getBooleanExtra(EXTRA_OPEN_QUEUE, false)
         openPlayer = intent.getBooleanExtra(EXTRA_OPEN_PLAYER, false)
         pendingDeepLink = extractDeepLink(intent)
-        if (app.api.session() == null) {
+        val session = app.api.session()
+        if (session == null) {
             startActivity(
                 Intent(this, AuthActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -57,7 +59,7 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
-        super.onCreate(savedInstanceState)
+        app.syncCacheUserScopeFromSession(session)
         enableEdgeToEdge()
         requestNotificationPermission()
 
@@ -129,12 +131,12 @@ class MainActivity : ComponentActivity() {
             runCatching { app.player.stop() }
             runCatching { app.api.logout() }
             app.settings.loggedIn = false
-            app.library.clear()
-            app.cache.clearAll()
-            app.syncCacheUserScope()
-            app.widgetSnapshot.clear()
+            app.clearSessionData()
+            app.syncCacheUserScopeFromSession(null)
             try {
                 WidgetStatePublisher.publishEmpty(this@MainActivity)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 android.util.Log.w("KWhaleWidget", "Failed to reset widget on logout", e)
             }

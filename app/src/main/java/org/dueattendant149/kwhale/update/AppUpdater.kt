@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.dueattendant149.kwhale.network.model.AppRelease
+import org.dueattendant149.kwhale.util.suspendRunCatching
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * In-app updater: check → prompt (caller) → download → system installer.
@@ -53,7 +55,7 @@ class AppUpdater(
         lastCheckAt = now
         scope.launch {
             if (_state.value is State.Available || _state.value is State.Downloading) return@launch
-            val release = runCatching { fetchLatest() }.getOrNull() ?: return@launch
+            val release = suspendRunCatching { fetchLatest() }.getOrNull() ?: return@launch
             if (release.versionCode > currentVersionCode()) {
                 _state.value = State.Available(release)
             }
@@ -64,7 +66,7 @@ class AppUpdater(
     fun checkManual() {
         scope.launch {
             _state.value = State.Checking
-            val release = runCatching { fetchLatest() }.getOrElse {
+            val release = suspendRunCatching { fetchLatest() }.getOrElse {
                 _state.value = State.Failed(it.message ?: "Не удалось проверить обновления")
                 return@launch
             }
@@ -79,13 +81,15 @@ class AppUpdater(
     fun download(release: AppRelease, context: Context) {
         scope.launch {
             _state.value = State.Downloading(0, release.sizeBytes)
-            runCatching {
+            suspendRunCatching {
                 val dir = File(context.cacheDir, "updates").apply { mkdirs() }
                 val target = File(dir, "kwhale-${release.versionName}.apk")
                 withContext(Dispatchers.IO) {
-                    downloadApk(target) { read, total ->
+                    val downloaded = downloadApk(target) { read, total ->
                         _state.value = State.Downloading(read, total)
                     }
+                    verifyDownloadedApk(downloaded, release)
+                    downloaded
                 }
             }.onSuccess { file ->
                 _state.value = State.ReadyToInstall(file)
@@ -100,6 +104,59 @@ class AppUpdater(
     }
 
     companion object {
+        /** Verifies downloaded APK size and optional SHA-256 digest before install. */
+        internal fun verifyDownloadedApk(file: File, release: AppRelease) {
+            if (!file.isFile || file.length() <= 0L) {
+                file.delete()
+                throw IllegalStateException("Загруженный APK пуст или повреждён")
+            }
+            if (release.sizeBytes > 0L && file.length() != release.sizeBytes) {
+                file.delete()
+                throw IllegalStateException(
+                    "Неполная загрузка APK (${file.length()} из ${release.sizeBytes} байт)",
+                )
+            }
+            val expectedSha = release.sha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            if (expectedSha != null) {
+                val actualSha = sha256Hex(file)
+                if (actualSha != expectedSha) {
+                    file.delete()
+                    throw IllegalStateException("Контрольная сумма APK не совпадает")
+                }
+            }
+        }
+
+        internal fun sha256Hex(file: File): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /** Returns true when [currentVersion] is strictly older than server-required [minVersion]. */
+        fun isBelowMinClientVersion(currentVersion: String, minVersion: String): Boolean {
+            fun parse(v: String): List<Int> = v
+                .substringBefore('-')
+                .substringBefore('+')
+                .split('.')
+                .map { part -> part.trim().toIntOrNull() ?: 0 }
+            val cur = parse(currentVersion)
+            val min = parse(minVersion)
+            val len = maxOf(cur.size, min.size)
+            for (i in 0 until len) {
+                val a = cur.getOrElse(i) { 0 }
+                val b = min.getOrElse(i) { 0 }
+                if (a != b) return a < b
+            }
+            return false
+        }
+
         /** Hand the APK to the system installer via FileProvider. */
         fun install(activity: Activity, file: File) {
             val uri: Uri = FileProvider.getUriForFile(

@@ -46,6 +46,7 @@ import org.dueattendant149.kwhale.network.model.ShuffleResponse
 import org.dueattendant149.kwhale.network.model.Suggestions
 import org.dueattendant149.kwhale.network.model.Track
 import org.dueattendant149.kwhale.network.model.TrackInfo
+import org.dueattendant149.kwhale.network.model.TrackStreamLink
 import org.dueattendant149.kwhale.network.model.TrackRecommendationsPage
 import org.dueattendant149.kwhale.network.model.TracksPage
 import org.dueattendant149.kwhale.network.model.User
@@ -66,8 +67,8 @@ class KwhaleApi(
     /** Proactively refresh the session before expiry on media stream opens. */
     fun ensureFreshSession(minTtlSec: Long = 60L): Session? =
         client.ensureFreshSession(minTtlSec)
-    fun saveSession(session: Session) = tokenStore.save(session)
-    fun clearSession() = tokenStore.clear()
+    fun saveSession(session: Session) = client.saveSession(session)
+    fun clearSession() = client.clearSession()
 
     // ---- auth -------------------------------------------------------------
 
@@ -83,7 +84,7 @@ class KwhaleApi(
             RegisterRequest(email, password, displayName, inviteToken, deviceId),
         )
         val auth = client.post("/auth/register", body, AuthResponse.serializer())
-        return auth.toSession().also(tokenStore::save)
+        return auth.toSession().also(client::saveSession)
     }
 
     suspend fun login(
@@ -96,7 +97,7 @@ class KwhaleApi(
             LoginRequest(email, password, deviceId),
         )
         val auth = client.post("/auth/login", body, AuthResponse.serializer())
-        return auth.toSession().also(tokenStore::save)
+        return auth.toSession().also(client::saveSession)
     }
 
     suspend fun logout() {
@@ -110,7 +111,7 @@ class KwhaleApi(
                 client.postUnit("/auth/logout", body)
             }
         } finally {
-            tokenStore.clear()
+            client.clearSession()
         }
     }
 
@@ -166,6 +167,10 @@ class KwhaleApi(
 
     suspend fun track(id: String): Track = client.get("/tracks/$id", Track.serializer())
     suspend fun trackInfo(id: String): TrackInfo = client.get("/tracks/$id/info", TrackInfo.serializer())
+    suspend fun trackStreamLink(trackId: String, ttl: Int? = null): TrackStreamLink =
+        client.get("/tracks/$trackId/stream-link", TrackStreamLink.serializer(), mapOf("ttl" to ttl?.toString()))
+    suspend fun similarTracks(trackId: String, limit: Int? = null): TrackRecommendationsPage =
+        client.get("/tracks/$trackId/similar", TrackRecommendationsPage.serializer(), limit(limit))
     suspend fun album(id: String): Album = client.get("/albums/$id", Album.serializer())
     suspend fun albumTracks(
         id: String,
@@ -231,6 +236,12 @@ class KwhaleApi(
 
     suspend fun libraryRevision(): LibraryRevision =
         client.get("/library/revision", LibraryRevision.serializer())
+
+    suspend fun reorderLibraryTracks(trackIds: List<String>) =
+        client.putUnit(
+            "/library/tracks/order",
+            json.encodeToString(PlaylistReorder.serializer(), PlaylistReorder(trackIds)),
+        )
 
     suspend fun history(cursor: String? = null, limit: Int? = null): HistoryPage =
         client.get("/history", HistoryPage.serializer(), query(cursor, limit))
@@ -496,11 +507,13 @@ class KwhaleApi(
 
     // ---- media ------------------------------------------------------------
 
-    fun streamUrl(trackId: String, quality: String = "original"): String =
-        when (quality.lowercase()) {
+    fun streamUrl(trackId: String, quality: String = "original", compat: Boolean = false): String {
+        val base = when (quality.lowercase()) {
             "high", "normal", "low" -> config.url("/tracks/$trackId/stream/${quality.lowercase()}")
             else -> config.url("/tracks/$trackId/stream")
         }
+        return if (compat) "$base?compat=true" else base
+    }
 
     fun downloadUrl(trackId: String, quality: String = "original"): String {
         val q = quality.lowercase()
@@ -516,6 +529,8 @@ class KwhaleApi(
 
     fun newImageHttpClientBuilder(): okhttp3.OkHttpClient.Builder = client.imageClientBuilder()
     fun newMediaHttpClientBuilder(): okhttp3.OkHttpClient.Builder = client.mediaClientBuilder()
+
+    fun close() = client.close()
 
     suspend fun downloadTrack(
         trackId: String,

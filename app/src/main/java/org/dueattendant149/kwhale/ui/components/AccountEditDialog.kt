@@ -4,22 +4,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,13 +37,15 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.network.ApiException
 import org.dueattendant149.kwhale.network.model.User
 
 /**
- * Shared self-service dialog for editing displayName, email, and password
- * (no old password required per host-local trust policy).
+ * Shared self-service M3 Expressive bottom sheet for editing displayName, email,
+ * and password (no old password required per host-local trust policy).
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AccountEditDialog(
     app: KwhaleApp,
@@ -64,149 +68,150 @@ fun AccountEditDialog(
 
     val busy = savingProfile || savingPassword
 
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("Профиль и пароль") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it; errorMsg = null },
-                    label = { Text("Отображаемое имя") },
+    ExpressiveModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = KwhaleSpacing.gutter)
+                .padding(bottom = 28.dp),
+        ) {
+            Text(
+                text = "Профиль и пароль",
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+            )
+            Spacer(Modifier.height(14.dp))
+            ExpressiveTonalTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it; errorMsg = null },
+                label = "Отображаемое имя",
+                singleLine = true,
+                enabled = !busy,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            )
+            Spacer(Modifier.height(10.dp))
+            ExpressiveTonalTextField(
+                value = emailInput,
+                onValueChange = { emailInput = it; errorMsg = null },
+                label = "Email",
+                singleLine = true,
+                enabled = !busy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            )
+
+            Spacer(Modifier.height(16.dp))
+            if (!showPasswordSection) {
+                ExpressiveSettingsRow(
+                    title = "Сменить пароль",
+                    subtitle = "Минимум 8 символов",
+                    icon = Icons.Rounded.Lock,
+                    shape = groupedItemShape(0, 1),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    enabled = !busy,
+                    onClick = { showPasswordSection = true },
+                )
+            } else {
+                ExpressiveSectionTitle("Новый пароль", modifier = Modifier.padding(top = 0.dp))
+                ExpressiveTonalTextField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it; errorMsg = null },
+                    label = "Новый пароль (от 8 символов)",
                     singleLine = true,
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = emailInput,
-                    onValueChange = { emailInput = it; errorMsg = null },
-                    label = { Text("Email") },
-                    singleLine = true,
-                    enabled = !busy,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(10.dp))
-
-                if (!showPasswordSection) {
-                    OutlinedButton(
-                        onClick = { showPasswordSection = true },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Сменить пароль")
-                    }
-                } else {
-                    Text(
-                        text = "Новый пароль",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = newPassword,
-                        onValueChange = { newPassword = it; errorMsg = null },
-                        label = { Text("Новый пароль (от 8 символов)") },
-                        singleLine = true,
-                        enabled = !busy,
-                        visualTransformation = if (showPassword) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(
-                                    if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = if (showPassword) "Скрыть пароль" else "Показать пароль",
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = { confirmPassword = it; errorMsg = null },
-                        label = { Text("Повторите пароль") },
-                        singleLine = true,
-                        enabled = !busy,
-                        visualTransformation = if (showPassword) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = {
-                            if (newPassword.length < 8) {
-                                errorMsg = "Пароль должен быть не короче 8 символов"
-                                return@OutlinedButton
-                            }
-                            if (newPassword != confirmPassword) {
-                                errorMsg = "Пароли не совпадают"
-                                return@OutlinedButton
-                            }
-                            savingPassword = true
-                            errorMsg = null
-                            scope.launch {
-                                runCatching {
-                                    app.api.changePassword(newPassword)
-                                }.onSuccess {
-                                    savingPassword = false
-                                    onPasswordSaved()
-                                }.onFailure { err ->
-                                    errorMsg = accountErrorMessage(err)
-                                    savingPassword = false
-                                }
-                            }
-                        },
-                        enabled = !busy && newPassword.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (savingPassword) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.padding(end = 8.dp).size(16.dp),
-                                strokeWidth = 2.dp,
+                    visualTransformation = if (showPassword) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "Скрыть пароль" else "Показать пароль",
                             )
                         }
-                        Text("Обновить пароль")
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                )
+                Spacer(Modifier.height(10.dp))
+                ExpressiveTonalTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it; errorMsg = null },
+                    label = "Повторите пароль",
+                    singleLine = true,
+                    enabled = !busy,
+                    visualTransformation = if (showPassword) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                )
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = {
+                        if (newPassword.length < 8) {
+                            errorMsg = "Пароль должен быть не короче 8 символов"
+                            return@FilledTonalButton
+                        }
+                        if (newPassword != confirmPassword) {
+                            errorMsg = "Пароли не совпадают"
+                            return@FilledTonalButton
+                        }
+                        savingPassword = true
+                        errorMsg = null
+                        scope.launch {
+                            runCatching {
+                                app.api.changePassword(newPassword)
+                            }.onSuccess {
+                                savingPassword = false
+                                onPasswordSaved()
+                            }.onFailure { err ->
+                                errorMsg = accountErrorMessage(err)
+                                savingPassword = false
+                            }
+                        }
+                    },
+                    enabled = !busy && newPassword.isNotBlank(),
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    if (savingPassword) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(end = 8.dp).size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
                     }
-                }
-
-                errorMsg?.let {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    Text("Обновить пароль")
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
+
+            errorMsg?.let {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Button(
                 enabled = !busy && nameInput.isNotBlank(),
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().height(50.dp),
                 onClick = {
                     val trimmedName = nameInput.trim()
                     val trimmedEmail = emailInput.trim()
                     if (trimmedName.isBlank()) {
                         errorMsg = "Укажите имя"
-                        return@TextButton
+                        return@Button
                     }
                     if (trimmedEmail.isNotBlank() && (!trimmedEmail.contains('@') || !trimmedEmail.contains('.'))) {
                         errorMsg = "Проверьте формат email"
-                        return@TextButton
+                        return@Button
                     }
                     savingProfile = true
                     errorMsg = null
@@ -230,21 +235,24 @@ fun AccountEditDialog(
             ) {
                 if (savingProfile) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
                     )
                 } else {
                     Text("Сохранить")
                 }
             }
-        },
-        dismissButton = {
+            Spacer(Modifier.height(4.dp))
             TextButton(
                 enabled = !busy,
                 onClick = onDismiss,
-            ) { Text("Закрыть") }
-        },
-    )
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Закрыть")
+            }
+        }
+    }
 }
 
 private fun accountErrorMessage(err: Throwable): String {
@@ -255,5 +263,5 @@ private fun accountErrorMessage(err: Throwable): String {
             else -> err.problem?.detail ?: err.message ?: "Не удалось сохранить изменения"
         }
     }
-    return err.message ?: "Ошибка сети"
+    return readableNetworkError(err)
 }

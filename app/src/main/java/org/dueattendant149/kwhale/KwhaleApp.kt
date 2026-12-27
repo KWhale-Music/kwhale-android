@@ -8,6 +8,12 @@ import coil.disk.DiskCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -24,6 +30,7 @@ import org.dueattendant149.kwhale.download.DownloadObserver
 import org.dueattendant149.kwhale.download.DownloadQueueStore
 import org.dueattendant149.kwhale.download.DownloadStore
 import org.dueattendant149.kwhale.download.Downloads
+import org.dueattendant149.kwhale.download.normalizeServerOrigin
 import org.dueattendant149.kwhale.model.Track
 import java.io.File
 import org.dueattendant149.kwhale.network.ApiConfig
@@ -32,9 +39,12 @@ import org.dueattendant149.kwhale.network.HostPolicyInterceptor
 import org.dueattendant149.kwhale.network.KwhaleApi
 import org.dueattendant149.kwhale.network.model.Config
 import org.dueattendant149.kwhale.network.model.ReplacedTrackEntry
+import org.dueattendant149.kwhale.network.model.Session
 import org.dueattendant149.kwhale.player.Media3Player
 import org.dueattendant149.kwhale.player.PlaybackCache
+import org.dueattendant149.kwhale.util.suspendRunCatching
 import org.dueattendant149.kwhale.widget.PlayerSnapshotStore
+import java.util.Collections
 import java.util.UUID
 
 class KwhaleApp : Application() {
@@ -69,17 +79,22 @@ class KwhaleApp : Application() {
     lateinit var cache: ContentCache
         private set
 
-    @Volatile
-    var serverConfig: Config? = null
-        private set
+    private val _serverConfig = MutableStateFlow<Config?>(null)
+    val serverConfigFlow: StateFlow<Config?> = _serverConfig.asStateFlow()
+
+    val serverConfig: Config?
+        get() = _serverConfig.value
 
     val maxUploadBytes: Long
         get() = serverConfig?.limits?.maxUploadBytes?.takeIf { it > 0L } ?: (100L * 1024 * 1024)
 
+    val eventBatchSize: Int
+        get() = serverConfig?.limits?.eventBatchSize?.takeIf { it in 1..200 } ?: 50
+
     val searchSession: SearchSession = SearchSession()
 
     /** Session-scoped dedup set so Home carousel impressions emit once per app session. */
-    val seenMixImpressions: MutableSet<String> = mutableSetOf()
+    val seenMixImpressions: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
     val updater: AppUpdater by lazy {
         AppUpdater(
@@ -96,6 +111,31 @@ class KwhaleApp : Application() {
     lateinit var replacedTracks: ReplacedTrackStore
         private set
 
+    @Volatile
+    var mediaConfigEpoch: Long = 0L
+        private set
+
+    @Volatile
+    var onCacheLimitChanged: (() -> Unit)? = null
+
+    private val _collectionMutations = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val collectionMutations: SharedFlow<String> = _collectionMutations.asSharedFlow()
+
+    fun notifyPlaylistMutated(playlistId: String) {
+        if (::cache.isInitialized) {
+            cache.invalidateCollection("playlist", playlistId)
+            cache.invalidateCollections()
+        }
+        _collectionMutations.tryEmit(playlistId)
+    }
+
+    fun applyPrefetchEnabled(enabled: Boolean) {
+        settings.prefetchEnabled = enabled
+        onCacheLimitChanged?.invoke()
+    }
+
+    private val scopeEpoch = java.util.concurrent.atomic.AtomicLong(0L)
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onTrimMemory(level: Int) {
@@ -110,7 +150,13 @@ class KwhaleApp : Application() {
         cache = ContentCache(this)
         settings = SettingsStore(this)
         downloads = DownloadStore(this)
-        downloadQueue = DownloadQueueStore(File(filesDir, "download-queue-v1.json"))
+        downloads.setActiveOrigin(settings.apiBaseUrl)
+        downloadQueue = DownloadQueueStore(
+            queueFile = File(filesDir, "download-queue-v1.json"),
+            deferLoad = true,
+            initialOrigin = settings.apiBaseUrl,
+        )
+        downloadQueue.hydrateAsync(appScope)
         widgetSnapshot = PlayerSnapshotStore(this)
         replacedTracks = ReplacedTrackStore(this)
         initApiAndEvents(settings.apiBaseUrl)
@@ -122,7 +168,14 @@ class KwhaleApp : Application() {
         )
         cache.onLibraryInvalidated = { library.markStale() }
         cache.onCollectionsInvalidated = { library.markCollectionsStale() }
-        player = Media3Player(this, appScope, downloads, events, settings, apiProvider = { api })
+        player = Media3Player(
+            context = this,
+            scope = appScope,
+            downloads = downloads,
+            eventsProvider = { events },
+            settings = settings,
+            apiProvider = { api },
+        )
         downloadObserver = DownloadObserver(downloads, downloadQueue, appScope)
         reactions = TrackReactionStore(
             gateway = ApiReactionGateway(apiProvider = { api }, eventsProvider = { events }),
@@ -172,30 +225,113 @@ class KwhaleApp : Application() {
         val offlineIds = offlineTracks.map { it.first }.toSet()
         replacedTracks.prepareReplacements(fresh, offlineRemoteIds = offlineIds)
 
-        withContext(Dispatchers.IO) {
-            runCatching { PlaybackCache.get(this@KwhaleApp, settings.cacheLimitMb) }
-                .onSuccess { pc ->
-                    for (e in fresh) runCatching { pc.evictTrack(e.trackId) }
-                }
+        val origin = normalizeServerOrigin(api.config.baseUrl)
+        val cacheRequired = settings.cacheLimitMb > 0
+        val pc = if (cacheRequired) {
+            withContext(Dispatchers.IO) {
+                runCatching { PlaybackCache.get(this@KwhaleApp, settings.cacheLimitMb) }.getOrNull()
+            }
+        } else {
+            PlaybackCache.getOrNull()
+        }
+        val offlineById = offlineTracks.toMap()
+        val contiguousHandled = mutableListOf<ReplacedTrackEntry>()
+        for (e in fresh) {
+            val evictOk = when {
+                cacheRequired && pc == null -> false
+                pc != null -> withContext(Dispatchers.IO) { pc.evictTrack(e.trackId, origin) }
+                else -> true
+            }
+            val offlineTrack = offlineById[e.trackId]
+            val enqueueOk = if (offlineTrack != null) {
+                runCatching { Downloads.enqueue(this@KwhaleApp, offlineTrack, replaceExisting = true) }.isSuccess
+            } else {
+                true
+            }
+            if (evictOk && enqueueOk) {
+                contiguousHandled.add(e)
+            } else {
+                break
+            }
         }
 
-        for ((_, track) in offlineTracks) {
-            runCatching { Downloads.enqueue(this@KwhaleApp, track, replaceExisting = true) }
-        }
+        replacedTracks.markHandled(contiguousHandled)
+    }
 
-        replacedTracks.markHandled(fresh)
+    fun applyCacheLimit(mb: Int) {
+        settings.cacheLimitMb = mb
+        if (mb > 0) {
+            appScope.launch(Dispatchers.IO) {
+                PlaybackCache.applyLimit(this@KwhaleApp, mb)
+            }
+        }
+        onCacheLimitChanged?.invoke()
+    }
+
+    fun clearSessionData() {
+        if (::reactions.isInitialized) reactions.clear()
+        searchSession.clear()
+        if (::events.isInitialized) events.clearPendingAndReset()
+        if (::library.isInitialized) library.clear()
+        if (::cache.isInitialized) cache.clearAll()
+        seenMixImpressions.clear()
+        if (::replacedTracks.isInitialized) replacedTracks.clear()
+        if (::widgetSnapshot.isInitialized) widgetSnapshot.clear()
     }
 
     fun reconfigureApi(newBaseUrl: String) {
+        val prevOrigin = normalizeServerOrigin(settings.apiBaseUrl)
+        val nextOrigin = normalizeServerOrigin(newBaseUrl)
+        if (::events.isInitialized) {
+            events.clearPendingAndReset()
+            events.close()
+        }
+        if (::api.isInitialized) {
+            api.close()
+        }
+        _serverConfig.value = null
         settings.apiBaseUrl = newBaseUrl
-        library.clear()
-        cache.clearAll()
+        if (prevOrigin != nextOrigin) {
+            downloads.setActiveOrigin(newBaseUrl)
+            downloadQueue.setActiveOrigin(newBaseUrl)
+        }
+        clearSessionData()
+        mediaConfigEpoch++
         initApiAndEvents(settings.apiBaseUrl)
     }
 
+    fun syncCacheUserScopeFromSession(session: Session?) {
+        scopeEpoch.incrementAndGet()
+        val uid = session?.user?.id?.takeIf { it.isNotBlank() }
+        val nextScope = if (uid != null) "u$uid" else "anon"
+        val changed = cache.userScope != nextScope
+        settings.lastUserId = uid
+        cache.userScope = nextScope
+        if (changed && ::library.isInitialized) {
+            appScope.launch { library.preloadFromDisk() }
+        }
+    }
+
     fun syncCacheUserScope() {
-        val uid = api.tokenStore.load()?.user?.id?.takeIf { it.isNotBlank() }
-        cache.userScope = if (uid != null) "u$uid" else "anon"
+        // Use the non-secret cached user id immediately so Application.onCreate() never
+        // blocks the main thread on Android Keystore IPC; reconcile asynchronously on IO.
+        val epoch = scopeEpoch.incrementAndGet()
+        val cachedUid = settings.lastUserId
+        cache.userScope = if (cachedUid != null) "u$cachedUid" else "anon"
+        val currentApi = api
+        appScope.launch(Dispatchers.IO) {
+            val uid = runCatching { currentApi.tokenStore.load()?.user?.id?.takeIf { it.isNotBlank() } }.getOrNull()
+            if (scopeEpoch.get() != epoch || api !== currentApi) return@launch
+            val nextScope = if (uid != null) "u$uid" else "anon"
+            val changed = cache.userScope != nextScope
+            if (uid != settings.lastUserId || changed) {
+                settings.lastUserId = uid
+                cache.userScope = nextScope
+                if (changed && ::library.isInitialized) {
+                    library.preloadFromDisk()
+                }
+            }
+        }
     }
 
     private fun initApiAndEvents(baseUrl: String) {
@@ -209,7 +345,7 @@ class KwhaleApp : Application() {
         )
         syncCacheUserScope()
         appScope.launch {
-            runCatching { api.config() }.onSuccess { cfg -> serverConfig = cfg }
+            suspendRunCatching { api.config() }.onSuccess { cfg -> _serverConfig.value = cfg }
         }
         Coil.setImageLoader(
             ImageLoader.Builder(this)
@@ -253,7 +389,12 @@ class KwhaleApp : Application() {
                 }
                 .build(),
         )
-        events = EventTracker(api, appScope, filesDir)
+        events = EventTracker(
+            api = api,
+            scope = appScope,
+            storageDir = filesDir,
+            batchSizeProvider = { eventBatchSize },
+        )
     }
 
     private fun deviceId(): String {

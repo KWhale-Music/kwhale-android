@@ -1,5 +1,7 @@
 package org.dueattendant149.kwhale.ui.sheets
 
+import org.dueattendant149.kwhale.util.suspendRunCatching
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -24,11 +26,11 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import org.dueattendant149.kwhale.ui.components.KwhaleLinearProgress
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.model.Track as UiTrack
 import org.dueattendant149.kwhale.network.model.ShareKind
 import org.dueattendant149.kwhale.network.model.ShareLink
@@ -67,7 +70,7 @@ data class ShareTarget(
     val analyticsTrack: UiTrack? = null,
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ShareSheet(
     app: KwhaleApp,
@@ -92,7 +95,7 @@ fun ShareSheet(
         }
         loading = true
         error = null
-        runCatching { app.api.createShare(target.kind, target.id) }
+        suspendRunCatching { app.api.createShare(target.kind, target.id) }
             .onSuccess {
                 shareLink = it
                 loading = false
@@ -120,7 +123,7 @@ fun ShareSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = KwhaleSpacing.gutter)
             .padding(bottom = 28.dp),
     ) {
         // M3 media identity header without nested card clutter.
@@ -163,7 +166,7 @@ fun ShareSheet(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = target.title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLargeEmphasized,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -188,8 +191,6 @@ fun ShareSheet(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
         Spacer(Modifier.height(16.dp))
 
         if (loading) {
@@ -199,7 +200,7 @@ fun ShareSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            KwhaleLinearProgress()
             Spacer(Modifier.height(16.dp))
         }
 
@@ -283,7 +284,7 @@ fun ShareSheet(
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                shape = MaterialTheme.shapes.medium,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -321,6 +322,7 @@ fun ShareSheet(
                     context.startActivity(Intent.createChooser(intent, "Поделиться"))
                     onDismiss()
                 },
+                shape = CircleShape,
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp),
@@ -338,6 +340,7 @@ fun ShareSheet(
                         justCopied = true
                         onMessage("Ссылка скопирована")
                     },
+                    shape = CircleShape,
                     modifier = Modifier.height(48.dp),
                 ) {
                     Icon(
@@ -358,7 +361,7 @@ private fun PlatformBadge(item: SharePlatformLink) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = MaterialTheme.shapes.small,
+        shape = RoundedCornerShape(12.dp),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

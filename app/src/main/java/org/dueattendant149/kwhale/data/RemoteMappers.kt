@@ -37,6 +37,7 @@ internal fun ApiTrack.toUi(api: KwhaleApi, isOfflineCached: Boolean = false): Tr
     artists = artists.map { it.name },
     artistId = artists.firstOrNull()?.id?.stableId(),
     artistRemoteId = artists.firstOrNull()?.id?.takeIf { !it.startsWith("unknown-") },
+    artistCredits = artists.map { org.dueattendant149.kwhale.model.ArtistCredit(id = it.id, name = it.name) },
     album = album?.title,
     albumId = album?.id?.stableId(),
     albumRemoteId = album?.id,
@@ -104,11 +105,15 @@ internal fun Track.toApiStub(): ApiTrack? {
     return ApiTrack(
         id = rid,
         title = title,
-        artists = listOfNotNull(
-            artist.takeIf { it.isNotBlank() }?.let { name ->
-                ArtistRef(id = artistRemoteId ?: "unknown-$rid", name = name)
-            },
-        ),
+        artists = if (artistCredits.isNotEmpty()) {
+            artistCredits.map { ArtistRef(id = it.id, name = it.name) }
+        } else {
+            listOfNotNull(
+                artist.takeIf { it.isNotBlank() }?.let { name ->
+                    ArtistRef(id = artistRemoteId ?: "unknown-$rid", name = name)
+                },
+            )
+        },
         album = album?.takeIf { it.isNotBlank() }?.let { albumTitle ->
             AlbumRef(id = albumRemoteId ?: "album-$rid", title = albumTitle)
         },

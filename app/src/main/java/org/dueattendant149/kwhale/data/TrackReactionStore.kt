@@ -7,6 +7,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import org.dueattendant149.kwhale.analytics.EventTracker
 import org.dueattendant149.kwhale.model.Track as UiTrack
 import org.dueattendant149.kwhale.network.ApiException
@@ -89,6 +93,38 @@ class TrackReactionStore(
     private val _censorshipInFlight = MutableStateFlow<Set<String>>(emptySet())
     val censorshipInFlight: StateFlow<Set<String>> = _censorshipInFlight.asStateFlow()
 
+    data class CensorshipDraft(
+        val reason: String,
+        val comment: String,
+    )
+
+    private val _censorshipDrafts = MutableStateFlow<Map<String, CensorshipDraft>>(emptyMap())
+    val censorshipDrafts: StateFlow<Map<String, CensorshipDraft>> = _censorshipDrafts.asStateFlow()
+
+    private val reactionMutexes = ConcurrentHashMap<String, Mutex>()
+    private val reactionVersions = ConcurrentHashMap<String, AtomicLong>()
+
+    private fun mutexFor(remoteId: String): Mutex =
+        reactionMutexes.computeIfAbsent(remoteId) { Mutex() }
+
+    private fun nextVersion(remoteId: String): Long =
+        reactionVersions.computeIfAbsent(remoteId) { AtomicLong(0L) }.incrementAndGet()
+
+    private fun currentVersion(remoteId: String): Long =
+        reactionVersions[remoteId]?.get() ?: 0L
+
+    fun censorshipDraft(remoteId: String?): CensorshipDraft? =
+        remoteId?.let { _censorshipDrafts.value[it] }
+
+    fun clear() {
+        _likedOverrides.value = emptyMap()
+        _dislikedOverrides.value = emptyMap()
+        _censorshipOverrides.value = emptyMap()
+        _censorshipInFlight.value = emptySet()
+        _censorshipDrafts.value = emptyMap()
+        reactionVersions.values.forEach { it.incrementAndGet() }
+    }
+
     fun isLiked(trackId: String, serverLiked: Boolean, overrides: Map<String, Boolean> = _likedOverrides.value): Boolean =
         overrides[trackId] ?: serverLiked
 
@@ -122,6 +158,7 @@ class TrackReactionStore(
         val prevLiked = prevLikedEntry ?: track.isLiked
         val nextLiked = !prevLiked
         val prevDislikedEntry = _dislikedOverrides.value[remoteId]
+        val opVersion = nextVersion(remoteId)
 
         _likedOverrides.update { it + (remoteId to nextLiked) }
         if (nextLiked) {
@@ -130,23 +167,30 @@ class TrackReactionStore(
         onPlayerTrackLiked(track.id, nextLiked)
 
         scope.launch {
-            try {
-                if (nextLiked) gateway.like(remoteId) else gateway.unlike(remoteId)
-                if (nextLiked) gateway.emitLike(track, surface) else gateway.emitUnlike(track, surface)
-                onTrackLikedChanged(track.copy(isLiked = nextLiked), nextLiked)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                _likedOverrides.update { current ->
-                    if (prevLikedEntry == null) current - remoteId else current + (remoteId to prevLikedEntry)
-                }
-                if (nextLiked) {
-                    _dislikedOverrides.update { current ->
-                        if (prevDislikedEntry == null) current - remoteId else current + (remoteId to prevDislikedEntry)
+            mutexFor(remoteId).withLock {
+                if (currentVersion(remoteId) != opVersion) return@withLock
+                try {
+                    if (nextLiked) gateway.like(remoteId) else gateway.unlike(remoteId)
+                    if (currentVersion(remoteId) == opVersion) {
+                        if (nextLiked) gateway.emitLike(track, surface) else gateway.emitUnlike(track, surface)
+                        onTrackLikedChanged(track.copy(isLiked = nextLiked), nextLiked)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    if (currentVersion(remoteId) == opVersion) {
+                        _likedOverrides.update { current ->
+                            if (prevLikedEntry == null) current - remoteId else current + (remoteId to prevLikedEntry)
+                        }
+                        if (nextLiked) {
+                            _dislikedOverrides.update { current ->
+                                if (prevDislikedEntry == null) current - remoteId else current + (remoteId to prevDislikedEntry)
+                            }
+                        }
+                        onPlayerTrackLiked(track.id, prevLiked)
+                        onError(t.message ?: "Не удалось обновить лайк")
                     }
                 }
-                onPlayerTrackLiked(track.id, prevLiked)
-                onError(t.message ?: "Не удалось обновить лайк")
             }
         }
     }
@@ -167,6 +211,7 @@ class TrackReactionStore(
         val nextDisliked = !prevDisliked
         val prevLikedEntry = _likedOverrides.value[remoteId]
         val prevLiked = prevLikedEntry ?: track.isLiked
+        val opVersion = nextVersion(remoteId)
 
         _dislikedOverrides.update { it + (remoteId to nextDisliked) }
         if (nextDisliked) {
@@ -175,23 +220,30 @@ class TrackReactionStore(
         }
 
         scope.launch {
-            try {
-                if (nextDisliked) gateway.dislike(remoteId) else gateway.undislike(remoteId)
-                if (nextDisliked) gateway.emitDislike(track, surface)
-                onChanged(nextDisliked)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                _dislikedOverrides.update { current ->
-                    if (prevDislikedEntry == null) current - remoteId else current + (remoteId to prevDislikedEntry)
-                }
-                if (nextDisliked) {
-                    _likedOverrides.update { current ->
-                        if (prevLikedEntry == null) current - remoteId else current + (remoteId to prevLikedEntry)
+            mutexFor(remoteId).withLock {
+                if (currentVersion(remoteId) != opVersion) return@withLock
+                try {
+                    if (nextDisliked) gateway.dislike(remoteId) else gateway.undislike(remoteId)
+                    if (currentVersion(remoteId) == opVersion) {
+                        if (nextDisliked) gateway.emitDislike(track, surface)
+                        onChanged(nextDisliked)
                     }
-                    onPlayerTrackLiked(track.id, prevLiked)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    if (currentVersion(remoteId) == opVersion) {
+                        _dislikedOverrides.update { current ->
+                            if (prevDislikedEntry == null) current - remoteId else current + (remoteId to prevDislikedEntry)
+                        }
+                        if (nextDisliked) {
+                            _likedOverrides.update { current ->
+                                if (prevLikedEntry == null) current - remoteId else current + (remoteId to prevLikedEntry)
+                            }
+                            onPlayerTrackLiked(track.id, prevLiked)
+                        }
+                        onError(t.message ?: "Не удалось обновить реакцию")
+                    }
                 }
-                onError(t.message ?: "Не удалось обновить реакцию")
             }
         }
     }
@@ -224,6 +276,9 @@ class TrackReactionStore(
         scope.launch {
             try {
                 gateway.reportCensorship(remoteId, positionMs?.coerceAtLeast(0L))
+                _censorshipDrafts.update { current ->
+                    if (remoteId in current) current else current + (remoteId to CensorshipDraft("censored", ""))
+                }
                 onSent()
             } catch (ce: CancellationException) {
                 throw ce
@@ -252,6 +307,7 @@ class TrackReactionStore(
         onError: (String) -> Unit = {},
     ) {
         val remoteId = track.remoteId ?: return
+        val prevEntry = _censorshipOverrides.value[remoteId]
         _censorshipOverrides.update { it + (remoteId to true) }
         _censorshipInFlight.update { it + remoteId }
         scope.launch {
@@ -262,10 +318,16 @@ class TrackReactionStore(
                     reason = reason,
                     comment = comment,
                 )
+                _censorshipDrafts.update {
+                    it + (remoteId to CensorshipDraft(reason = reason, comment = comment?.trim().orEmpty()))
+                }
                 onSaved()
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                _censorshipOverrides.update { current ->
+                    if (prevEntry == null) current - remoteId else current + (remoteId to prevEntry)
+                }
                 onError(t.message ?: "Не удалось сохранить комментарий")
             } finally {
                 _censorshipInFlight.update { it - remoteId }
@@ -284,6 +346,7 @@ class TrackReactionStore(
         scope.launch {
             try {
                 gateway.cancelCensorshipReport(remoteId)
+                _censorshipDrafts.update { it - remoteId }
                 onCancelled()
             } catch (ce: CancellationException) {
                 throw ce

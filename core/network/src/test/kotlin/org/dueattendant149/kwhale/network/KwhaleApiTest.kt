@@ -456,4 +456,42 @@ class KwhaleApiTest {
         assertTrue(putReq.path.orEmpty().endsWith("/me/password"))
         assertTrue(putReq.body.readUtf8().contains("\"newPassword\":\"veryStrong99\""))
     }
+
+    @Test
+    fun similarTracksDeserializesRecommendationWrapperItems() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody(
+                    """
+                    {
+                      "items": [
+                        {
+                          "track": {
+                            "id": "sim_1",
+                            "title": "Similar One",
+                            "artists": [{"id": "ar_1", "name": "Artist"}],
+                            "durationMs": 180000
+                          },
+                          "reason": "similar_artist"
+                        }
+                      ],
+                      "nextCursor": null
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        val session = Session(
+            accessToken = "access",
+            refreshToken = "refresh",
+            expiresAtEpochSec = Long.MAX_VALUE,
+            user = User(id = "user_1", displayName = "Demo"),
+        )
+        val api = ApiFactory.createInMemory(config(), session)
+        val page = api.similarTracks("base_1", limit = 10)
+        assertEquals(1, page.items.size)
+        assertEquals("sim_1", page.items.first().track.id)
+        assertEquals("similar_artist", page.items.first().reason)
+    }
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,13 +36,16 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import org.dueattendant149.kwhale.ui.components.KwhaleMediumTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,6 +70,7 @@ import org.dueattendant149.kwhale.design.KwhaleTheme
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.design.ThemeMode
 import org.dueattendant149.kwhale.design.mix
+import org.dueattendant149.kwhale.ui.components.ExpressiveToggleRow
 
 /**
  * Appearance screen.
@@ -77,7 +82,7 @@ import org.dueattendant149.kwhale.design.mix
  *  - the selected mode chip used to be tinted with a fixed brown. It now follows
  *    the active theme's container colours, which is what the user is choosing.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceScreen(
     currentMode: ThemeMode,
@@ -97,25 +102,31 @@ fun AppearanceScreen(
         ThemeMode.AMOLED to "AMOLED",
     )
 
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Оформление") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
-                }
-            },
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+    ) {
+        KwhaleMediumTopAppBar(
+            title = "Оформление",
+            onBack = onBack,
+            scrollBehavior = scrollBehavior,
         )
 
         LazyColumn(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = 960.dp)
+                .fillMaxWidth(),
             contentPadding = PaddingValues(
                 start = KwhaleSpacing.gutter,
                 end = KwhaleSpacing.gutter,
                 bottom = KwhaleSpacing.xxl + LocalMiniPlayerBottomPadding.current,
             ),
         ) {
-            item {
+            item(contentType = "text") {
                 Text(
                     text = "Режим",
                     style = MaterialTheme.typography.titleMedium,
@@ -123,60 +134,50 @@ fun AppearanceScreen(
                     modifier = Modifier.padding(top = KwhaleSpacing.xs, bottom = KwhaleSpacing.xs),
                 )
             }
-            item {
-                FlowRow(
+            item(contentType = "block") {
+                Column(
                     modifier = Modifier.selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(KwhaleSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(KwhaleSpacing.xs),
                 ) {
-                    modes.forEach { (mode, label) ->
-                        ModeChip(
-                            label = label,
-                            selected = selectedMode == mode,
-                            onClick = {
-                                selectedMode = mode
-                                onChanged(mode, selectedAccent, dynamicColor)
-                            },
-                        )
+                    modes.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(KwhaleSpacing.xs),
+                        ) {
+                            pair.forEach { (mode, label) ->
+                                ModeChip(
+                                    label = label,
+                                    selected = selectedMode == mode,
+                                    onClick = {
+                                        selectedMode = mode
+                                        onChanged(mode, selectedAccent, dynamicColor)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
 
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = KwhaleSpacing.md)
-                        .clip(RoundedCornerShape(14.dp))
-                        .toggleable(
-                            value = dynamicColor,
-                            role = Role.Switch,
-                            onValueChange = {
-                                dynamicColor = it
-                                onChanged(selectedMode, selectedAccent, it)
-                            },
-                        )
-                        .padding(vertical = KwhaleSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Динамический цвет", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Цвета из системных обоев (Android 12+)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.width(KwhaleSpacing.sm))
-                    Switch(
-                        checked = dynamicColor,
-                        onCheckedChange = null,
-                    )
-                }
+            item(contentType = "block") {
+                ExpressiveToggleRow(
+                    title = "Динамический цвет",
+                    subtitle = "Цвета из системных обоев (Android 12+)",
+                    checked = dynamicColor,
+                    onCheckedChange = {
+                        dynamicColor = it
+                        onChanged(selectedMode, selectedAccent, it)
+                    },
+                    modifier = Modifier.padding(top = KwhaleSpacing.md),
+                )
             }
 
             // ── live preview ─────────────────────────────────────────────────
-            item {
+            item(contentType = "text") {
                 Text(
                     text = "Предпросмотр",
                     style = MaterialTheme.typography.titleMedium,
@@ -184,7 +185,7 @@ fun AppearanceScreen(
                     modifier = Modifier.padding(top = KwhaleSpacing.lg, bottom = KwhaleSpacing.xs),
                 )
             }
-            item {
+            item(contentType = "block") {
                 AppearancePreview(
                     mode = selectedMode,
                     accent = KwhaleAccents.byId(selectedAccent),
@@ -193,7 +194,7 @@ fun AppearanceScreen(
             }
 
             if (dynamicColor) {
-                item {
+                item(contentType = "text") {
                     Text(
                         text = "Включён динамический цвет — выбор акцента отключит его автоматически",
                         style = MaterialTheme.typography.bodySmall,
@@ -205,7 +206,7 @@ fun AppearanceScreen(
 
             // ── accents, grouped ─────────────────────────────────────────────
             AccentFamilies.forEach { family ->
-                item {
+                item(contentType = "text") {
                     Text(
                         text = family.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -213,7 +214,7 @@ fun AppearanceScreen(
                         modifier = Modifier.padding(top = KwhaleSpacing.lg, bottom = KwhaleSpacing.xs),
                     )
                 }
-                item {
+                item(contentType = "carousel") {
                     LazyRow(
                         modifier = Modifier
                             .selectableGroup()
@@ -246,7 +247,12 @@ fun AppearanceScreen(
  * without borrowing the primary colour, which clashed with the accent list.
  */
 @Composable
-private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val container by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer
         else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -257,7 +263,7 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     else MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .clip(CircleShape)
             .selectable(
                 selected = selected,
@@ -266,44 +272,46 @@ private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
             ),
         shape = CircleShape,
         color = container,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier
-                .defaultMinSize(minHeight = 40.dp)
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 44.dp)
                 .padding(horizontal = KwhaleSpacing.md, vertical = KwhaleSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
         ) {
             if (selected) {
                 Icon(
                     Icons.Rounded.Check,
                     contentDescription = null,
                     tint = contentColor,
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(16.dp),
                 )
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(6.dp))
             }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 color = contentColor,
+                maxLines = 1,
             )
         }
     }
 }
 
-/** Round accent swatch with animated ring. */
+/** Round accent swatch with animated tonal ring. */
 @Composable
 private fun AccentSwatch(accent: KwhaleAccent, selected: Boolean, onClick: () -> Unit) {
-    val ringWidth by animateDpAsState(
-        targetValue = if (selected) 3.dp else 0.dp,
-        animationSpec = spring(),
-        label = "swatchRing",
-    )
-    val size by animateDpAsState(
+    val outerSize by animateDpAsState(
         targetValue = if (selected) 52.dp else 46.dp,
         animationSpec = spring(),
         label = "swatchSize",
+    )
+    val ringColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        animationSpec = spring(),
+        label = "swatchRingColor",
     )
 
     Box(
@@ -320,18 +328,9 @@ private fun AccentSwatch(accent: KwhaleAccent, selected: Boolean, onClick: () ->
     ) {
         Box(
             modifier = Modifier
-                .size(size)
+                .size(outerSize)
                 .clip(CircleShape)
-                .then(
-                    if (ringWidth > 0.dp) {
-                        Modifier.border(
-                            BorderStroke(ringWidth, MaterialTheme.colorScheme.onSurface),
-                            CircleShape,
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
+                .background(ringColor)
                 .padding(5.dp)
                 .clip(CircleShape)
                 .background(accent.color),
@@ -363,8 +362,7 @@ private fun AppearancePreview(
         val scheme = MaterialTheme.colorScheme
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = scheme.surfaceContainer,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+            color = scheme.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(KwhaleSpacing.md)) {
@@ -372,7 +370,7 @@ private fun AppearancePreview(
                     Box(
                         modifier = Modifier
                             .size(64.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(
                                 Brush.linearGradient(
                                     listOf(scheme.primary, scheme.primary.mix(Color.Black, 0.45f)),
@@ -403,14 +401,14 @@ private fun AppearancePreview(
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(4.dp)
+                                .height(6.dp)
                                 .clip(CircleShape)
-                                .background(scheme.surfaceVariant),
+                                .background(scheme.surfaceContainerHighest),
                         ) {
                             Box(
                                 Modifier
                                     .fillMaxWidth(0.42f)
-                                    .height(4.dp)
+                                    .height(6.dp)
                                     .clip(CircleShape)
                                     .background(scheme.primary),
                             )
@@ -420,7 +418,7 @@ private fun AppearancePreview(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(scheme.primary),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -457,9 +455,9 @@ private fun AppearancePreview(
 // Hand-grouped so 129 swatches read as a palette instead of noise. Order
 // inside a family follows the catalogue, so ids stay stable.
 
-private data class AccentFamily(val title: String, val accents: List<KwhaleAccent>)
+internal data class AccentFamily(val title: String, val accents: List<KwhaleAccent>)
 
-private val AccentFamilies: List<AccentFamily> = run {
+internal val AccentFamilies: List<AccentFamily> = run {
     val all = KwhaleAccents.all
     fun pick(vararg ids: Int): List<KwhaleAccent> =
         ids.toList().mapNotNull { id -> all.firstOrNull { it.id == id } }
@@ -467,7 +465,11 @@ private val AccentFamilies: List<AccentFamily> = run {
     listOf(
         AccentFamily(
             "Базовые",
-            pick(0, 1, 2, 3, 11, 12, 13, 14, 15, 16),
+            pick(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
+        ),
+        AccentFamily(
+            "iOS",
+            pick(17, 18, 19),
         ),
         AccentFamily(
             "Тёплые",
@@ -493,16 +495,14 @@ private val AccentFamilies: List<AccentFamily> = run {
 }
 
 private fun Color.isWarm(): Boolean {
-    val hsv = FloatArray(3)
-    android.graphics.Color.colorToHSV(
-        android.graphics.Color.argb(
-            255,
-            (red * 255).toInt(),
-            (green * 255).toInt(),
-            (blue * 255).toInt(),
-        ),
-        hsv,
-    )
-    val hue = hsv[0]
+    val maxC = maxOf(red, green, blue)
+    val minC = minOf(red, green, blue)
+    val delta = maxC - minC
+    val hue = when {
+        delta <= 0.0001f -> 0f
+        maxC == red -> 60f * (((green - blue) / delta) % 6f)
+        maxC == green -> 60f * (((blue - red) / delta) + 2f)
+        else -> 60f * (((red - green) / delta) + 4f)
+    }.let { if (it < 0f) it + 360f else it }
     return hue < 90f || hue > 300f
 }

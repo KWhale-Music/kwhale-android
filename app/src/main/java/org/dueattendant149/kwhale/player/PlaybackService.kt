@@ -11,6 +11,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -48,6 +49,10 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
     private var prefetcher: QueuePrefetcher? = null
+    private var cacheLimitListener: (() -> Unit)? = null
+    private val mediaFactoryLock = Any()
+    private var cachedMediaConfigEpoch: Long = -1L
+    private var cachedUpstreamFactory: DataSource.Factory? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Current track straight from ExoPlayer — independent of UI MediaController/QueuePlanner. */
@@ -59,7 +64,17 @@ class PlaybackService : MediaSessionService() {
 
     private val exoStateListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            publishFromExoPlayer()
+            if (events.containsAny(
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_IS_PLAYING_CHANGED,
+                    Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    Player.EVENT_MEDIA_METADATA_CHANGED,
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_PLAYER_ERROR,
+                )
+            ) {
+                publishFromExoPlayer()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -67,9 +82,10 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        val app = application as KwhaleApp
+    private fun currentUpstreamFactory(app: KwhaleApp): DataSource.Factory = synchronized(mediaFactoryLock) {
+        val epoch = app.mediaConfigEpoch
+        val existing = cachedUpstreamFactory
+        if (existing != null && cachedMediaConfigEpoch == epoch) return existing
         val mediaClient = app.api.newMediaHttpClientBuilder().build()
         val httpFactory = AuthHttpDataSourceFactory(
             tokenProvider = { app.api.session()?.accessToken },
@@ -80,20 +96,35 @@ class PlaybackService : MediaSessionService() {
             shouldBypassEdgeForUri = { uri -> app.replacedTracks.shouldBypassStreamUri(uri.toString()) },
             delegate = OkHttpDataSource.Factory(mediaClient),
         )
-        val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
-        val playbackCache = PlaybackCache.get(this, app.settings.cacheLimitMb)
+        val upstream = DefaultDataSource.Factory(this, httpFactory)
+        cachedUpstreamFactory = upstream
+        cachedMediaConfigEpoch = epoch
+        upstream
+    }
 
-        val cachedFactory = CacheDataSource.Factory()
-            .setCache(playbackCache.cache)
-            .setUpstreamDataSourceFactory(upstreamFactory)
-            // A full/corrupt cache or unset-length stream (e.g. WebM Opus) must never stall playback.
-            .setFlags(
-                CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR or
-                    CacheDataSource.FLAG_IGNORE_CACHE_FOR_UNSET_LENGTH_REQUESTS,
-            )
+    override fun onCreate() {
+        super.onCreate()
+        val app = application as KwhaleApp
+        val dynamicRemoteFactory = DataSource.Factory {
+            val upstream = currentUpstreamFactory(app)
+            if (app.settings.cacheLimitMb <= 0) {
+                upstream.createDataSource()
+            } else {
+                val playbackCache = PlaybackCache.get(this, app.settings.cacheLimitMb)
+                CacheDataSource.Factory()
+                    .setCache(playbackCache.cache)
+                    .setUpstreamDataSourceFactory(upstream)
+                    // A full/corrupt cache or unset-length stream (e.g. WebM Opus) must never stall playback.
+                    .setFlags(
+                        CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR or
+                            CacheDataSource.FLAG_IGNORE_CACHE_FOR_UNSET_LENGTH_REQUESTS,
+                    )
+                    .createDataSource()
+            }
+        }
 
         val dataSourceFactory = SchemeRoutingDataSourceFactory(
-            cached = if (app.settings.cacheLimitMb > 0) cachedFactory else upstreamFactory,
+            cached = dynamicRemoteFactory,
             direct = DefaultDataSource.Factory(this),
         )
         val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(4) {
@@ -110,6 +141,7 @@ class PlaybackService : MediaSessionService() {
                 DefaultMediaSourceFactory(dataSourceFactory)
                     .setLoadErrorHandlingPolicy(loadErrorPolicy),
             )
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .apply {
                 setAudioAttributes(
@@ -126,11 +158,16 @@ class PlaybackService : MediaSessionService() {
 
         prefetcher = QueuePrefetcher(
             context = this,
-            cache = playbackCache.cache,
-            upstreamFactory = upstreamFactory,
+            cacheProvider = {
+                if (app.settings.cacheLimitMb > 0) PlaybackCache.get(this, app.settings.cacheLimitMb).cache else null
+            },
+            upstreamFactoryProvider = { currentUpstreamFactory(app) },
             settings = app.settings,
             player = exoPlayer,
         )
+        val listener: () -> Unit = { prefetcher?.onSettingChanged() }
+        cacheLimitListener = listener
+        app.onCacheLimitChanged = listener
 
         val sessionActivity = PendingIntent.getActivity(
             this,
@@ -149,13 +186,17 @@ class PlaybackService : MediaSessionService() {
                 controller: MediaSession.ControllerInfo,
             ): MediaSession.ConnectionResult {
                 val base = super.onConnect(session, controller)
-                val availableCommands = base.availableSessionCommands
-                    .buildUpon()
-                    .add(toggleLikeCommand)
-                    .add(widgetPlayPauseCommand)
-                    .add(widgetNextCommand)
-                    .add(widgetPreviousCommand)
-                    .build()
+                val availableCommands = if (isTrustedController(session, controller)) {
+                    base.availableSessionCommands
+                        .buildUpon()
+                        .add(toggleLikeCommand)
+                        .add(widgetPlayPauseCommand)
+                        .add(widgetNextCommand)
+                        .add(widgetPreviousCommand)
+                        .build()
+                } else {
+                    base.availableSessionCommands
+                }
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailablePlayerCommands(base.availablePlayerCommands)
                     .setAvailableSessionCommands(availableCommands)
@@ -169,6 +210,9 @@ class PlaybackService : MediaSessionService() {
                 args: Bundle,
             ): ListenableFuture<SessionResult> {
                 if (customCommand.customAction == ACTION_TOGGLE_LIKE) {
+                    if (!isTrustedController(session, controller)) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    }
                     // Read from ExoPlayer-backed state, never app.player.state (planner may be empty).
                     val track = currentUiTrack.value ?: buildUiTrackFromExoPlayer(app, exoPlayer)
                     if (track != null && !track.remoteId.isNullOrBlank()) {
@@ -180,6 +224,9 @@ class PlaybackService : MediaSessionService() {
                     customCommand.customAction == ACTION_WIDGET_NEXT ||
                     customCommand.customAction == ACTION_WIDGET_PREVIOUS
                 ) {
+                    if (!isTrustedController(session, controller)) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    }
                     return handleWidgetCommand(app, customCommand.customAction)
                 }
                 return super.onCustomCommand(session, controller, customCommand, args)
@@ -245,10 +292,14 @@ class PlaybackService : MediaSessionService() {
                         player,
                         coverUrlHint = currentUiTrack.value?.coverUrl,
                     )
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
                 } catch (t: Throwable) {
                     Log.e("KWhaleWidget", "Widget publish after command failed", t)
                     try {
                         WidgetStatePublisher.publishError(applicationContext, "Не удалось обновить состояние виджета")
+                    } catch (innerCe: kotlinx.coroutines.CancellationException) {
+                        throw innerCe
                     } catch (inner: Throwable) {
                         Log.w("KWhaleWidget", "Fallback error publish failed", inner)
                     }
@@ -280,7 +331,11 @@ class PlaybackService : MediaSessionService() {
             }
             ACTION_WIDGET_NEXT -> {
                 if (player.mediaItemCount == 0) {
-                    SessionResult(SessionError.ERROR_INVALID_STATE)
+                    if (!restoreLastTrackIntoPlayer(app, player, startOffset = 1)) {
+                        SessionResult(SessionError.ERROR_INVALID_STATE)
+                    } else {
+                        SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
                 } else {
                     if (player.hasNextMediaItem()) {
                         player.seekToNextMediaItem()
@@ -292,7 +347,11 @@ class PlaybackService : MediaSessionService() {
             }
             ACTION_WIDGET_PREVIOUS -> {
                 if (player.mediaItemCount == 0) {
-                    SessionResult(SessionError.ERROR_INVALID_STATE)
+                    if (!restoreLastTrackIntoPlayer(app, player, startOffset = -1)) {
+                        SessionResult(SessionError.ERROR_INVALID_STATE)
+                    } else {
+                        SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
                 } else {
                     if (app.settings.previousRestartsTrack && player.currentPosition > 3_000L) {
                         player.seekTo(0L)
@@ -308,14 +367,11 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun restoreLastTrackIntoPlayer(app: KwhaleApp, player: ExoPlayer): Boolean {
-        val track = app.widgetSnapshot.loadLastTrack() ?: return false
+    private fun buildMediaItemForRestore(app: KwhaleApp, track: Track, quality: String): MediaItem? {
         val rid = track.remoteId?.takeIf { it.isNotBlank() }
         val stream = track.streamUrl?.takeIf { it.isNotBlank() }
-        val quality = app.settings.streamQuality.lowercase().let {
-            if (it in setOf("high", "normal", "low")) it else "high"
-        }
-        val item: MediaItem = when {
+        val origin = app.api.config.baseUrl
+        return when {
             rid != null -> {
                 val local = app.downloads.get(rid)?.takeIf { d ->
                     !app.replacedTracks.isLocalRefreshPending(rid) && d.file().exists()
@@ -324,17 +380,29 @@ class PlaybackService : MediaSessionService() {
                     mediaItemWithExtras(
                         mediaId = track.id.toString(),
                         uri = local.uri().toString(),
-                        cacheKey = PlaybackCache.cacheKey(rid, "local"),
+                        cacheKey = PlaybackCache.cacheKey(rid, "local", origin),
                         remoteId = rid,
                         title = track.title,
                         artist = track.artist,
                         coverUrl = track.coverUrl,
                     )
                 } else {
+                    val rank = listOf("original", "high", "normal", "low")
+                    val desiredIdx = rank.indexOf(quality).coerceAtLeast(0)
+                    val online = isOnline()
+                    val preferredOrder = if (online) rank.subList(0, desiredIdx + 1) else rank
+                    val cachedKey = PlaybackCache.getOrNull()?.findBestCachedKey(
+                        remoteId = rid,
+                        preferredOrder = preferredOrder,
+                        serverOrigin = origin,
+                        requireNonEmpty = true,
+                    )
+                    val resolvedQuality = cachedKey?.substringAfterLast(':')?.takeIf { it in rank } ?: quality
+                    val resolvedKey = cachedKey ?: PlaybackCache.cacheKey(rid, resolvedQuality, origin)
                     mediaItemWithExtras(
                         mediaId = track.id.toString(),
-                        uri = app.api.streamUrl(rid, quality),
-                        cacheKey = PlaybackCache.cacheKey(rid, quality),
+                        uri = app.api.streamUrl(rid, resolvedQuality),
+                        cacheKey = resolvedKey,
                         remoteId = rid,
                         title = track.title,
                         artist = track.artist,
@@ -351,10 +419,51 @@ class PlaybackService : MediaSessionService() {
                 artist = track.artist,
                 coverUrl = track.coverUrl,
             )
-            else -> return false
+            else -> null
+        }
+    }
+
+    private fun isTrustedController(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+    ): Boolean =
+        controller.packageName == packageName ||
+            session.isMediaNotificationController(controller) ||
+            session.isAutoCompanionController(controller) ||
+            session.isAutomotiveController(controller)
+
+    private fun isOnline(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun resolveRestoreQuality(app: KwhaleApp): String {
+        val pref = app.settings.streamQuality.uppercase()
+        if (pref == "ORIGINAL" || pref == "HIGH" || pref == "NORMAL" || pref == "LOW") {
+            return pref.lowercase()
+        }
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val downKbps = caps?.linkDownstreamBandwidthKbps ?: 0
+        return if (caps != null && downKbps in 1..1499) "normal" else "high"
+    }
+
+    private fun restoreLastTrackIntoPlayer(app: KwhaleApp, player: ExoPlayer, startOffset: Int = 0): Boolean {
+        val slice = app.widgetSnapshot.loadQueueSlice() ?: return false
+        val quality = resolveRestoreQuality(app)
+        val items = slice.tracks.mapNotNull { buildMediaItemForRestore(app, it, quality) }
+        if (items.isEmpty()) return false
+        val targetIndex = (slice.currentIndex + startOffset).let { idx ->
+            when {
+                idx < 0 -> 0
+                idx > items.lastIndex -> 0
+                else -> idx
+            }
         }
 
-        player.setMediaItem(item)
+        player.setMediaItems(items, targetIndex, 0L)
         player.prepare()
         player.play()
         return true
@@ -380,7 +489,28 @@ class PlaybackService : MediaSessionService() {
         val track = buildUiTrackFromExoPlayer(app, p)
         currentUiTrack.value = track
         if (track != null) {
-            app.widgetSnapshot.save(track, p.isPlaying)
+            val count = p.mediaItemCount
+            val curIdx = p.currentMediaItemIndex
+            if (count > 0 && curIdx in 0 until count) {
+                val maxSlice = 100
+                val snapshotTracks = ArrayList<Track>(minOf(count, maxSlice))
+                val half = maxSlice / 2
+                val start = (curIdx - half).coerceAtLeast(0)
+                val end = (start + maxSlice).coerceAtMost(count)
+                val adjustedStart = (end - maxSlice).coerceAtLeast(0)
+                for (i in adjustedStart until end) {
+                    val item = p.getMediaItemAt(i)
+                    val ui = if (i == curIdx) track else fallbackTrackFromMediaItem(item, 0L, false)
+                    if (ui != null) snapshotTracks.add(ui)
+                }
+                if (snapshotTracks.isNotEmpty()) {
+                    app.widgetSnapshot.saveQueue(snapshotTracks, (curIdx - adjustedStart).coerceIn(0, snapshotTracks.lastIndex), p.isPlaying)
+                } else {
+                    app.widgetSnapshot.save(track, p.isPlaying)
+                }
+            } else {
+                app.widgetSnapshot.save(track, p.isPlaying)
+            }
         } else {
             app.widgetSnapshot.setPlaying(false)
         }
@@ -388,6 +518,8 @@ class PlaybackService : MediaSessionService() {
             serviceScope.launch {
                 try {
                     WidgetStatePublisher.publishNowFromPlayer(applicationContext, p, track?.coverUrl)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
                 } catch (t: Throwable) {
                     Log.e("KWhaleWidget", "Immediate widget publish failed", t)
                 }
@@ -436,6 +568,11 @@ class PlaybackService : MediaSessionService() {
             WidgetStatePublisher.scheduleSnapshot(applicationContext, finalSnapshot, debounceMs = 0L)
         }
         exoPlayer?.removeListener(exoStateListener)
+        val app = application as KwhaleApp
+        if (app.onCacheLimitChanged === cacheLimitListener) {
+            app.onCacheLimitChanged = null
+        }
+        cacheLimitListener = null
         serviceScope.cancel()
         prefetcher?.release()
         prefetcher = null

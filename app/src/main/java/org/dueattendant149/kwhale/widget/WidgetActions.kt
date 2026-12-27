@@ -67,8 +67,7 @@ internal object WidgetCommandRunner {
                 }
                 result.resultCode == SessionResult.RESULT_SUCCESS ||
                     result.resultCode == SessionResult.RESULT_INFO_SKIPPED -> {
-                    // PlaybackService already pushed the new ExoPlayer state; refresh this widget too.
-                    PlayerWidget().update(appContext, glanceId)
+                    // PlaybackService already pushed the new ExoPlayer state and updated widgets.
                     return true
                 }
                 result.resultCode == SessionResult.RESULT_ERROR_INVALID_STATE -> {
@@ -97,6 +96,8 @@ internal object WidgetCommandRunner {
             Log.e(WIDGET_TAG, "Widget command failed with exception: $customAction", t)
             try {
                 WidgetStatePublisher.publishError(appContext, t.message ?: "Ошибка выполнения команды")
+            } catch (publishCe: CancellationException) {
+                throw publishCe
             } catch (publishError: Throwable) {
                 Log.e(WIDGET_TAG, "Failed to persist widget error state", publishError)
             }
@@ -180,6 +181,8 @@ class RetryWidgetAction : ActionCallback {
         )
         try {
             PlayerWidget().update(appContext, glanceId)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             Log.w(WIDGET_TAG, "Widget update after retry failed", t)
         }

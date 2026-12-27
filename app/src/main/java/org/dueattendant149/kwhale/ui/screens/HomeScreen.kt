@@ -1,5 +1,9 @@
 package org.dueattendant149.kwhale.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -16,33 +21,36 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,10 +59,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -62,24 +78,33 @@ import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.data.ContentCache
 import org.dueattendant149.kwhale.data.HomeSnapshot
 import org.dueattendant149.kwhale.data.toUi
+import org.dueattendant149.kwhale.design.isLightColor
+import org.dueattendant149.kwhale.design.KwhaleLoadingIndicator
 import org.dueattendant149.kwhale.design.KwhalePlural
-import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
+import org.dueattendant149.kwhale.design.ProceduralCoverArt
 import org.dueattendant149.kwhale.network.model.Banner
 import org.dueattendant149.kwhale.network.model.HomeSection
 import org.dueattendant149.kwhale.network.model.Mix
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
 import org.dueattendant149.kwhale.ui.components.BannerCard
-import org.dueattendant149.kwhale.ui.components.CardCarouselSkeleton
+import org.dueattendant149.kwhale.ui.components.CoverArt
 import org.dueattendant149.kwhale.ui.components.ErrorState
+import org.dueattendant149.kwhale.ui.components.ExpressiveTonalPill
+import org.dueattendant149.kwhale.ui.components.KwhalePullToRefreshBox
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 import org.dueattendant149.kwhale.ui.components.SectionHeader
-import org.dueattendant149.kwhale.ui.components.ShimmerBox
 import org.dueattendant149.kwhale.ui.components.TrackRow
-import org.dueattendant149.kwhale.ui.components.TrackRowSkeleton
 import org.dueattendant149.kwhale.ui.components.TrackTile
+import org.dueattendant149.kwhale.ui.components.artistLine
+import org.dueattendant149.kwhale.ui.components.coverSeed
+import org.dueattendant149.kwhale.ui.components.groupedItemShape
+import org.dueattendant149.kwhale.ui.components.imageUrl
+import org.dueattendant149.kwhale.ui.components.itemsIndexedUnique
+import org.dueattendant149.kwhale.ui.components.itemsUnique
+import org.dueattendant149.kwhale.ui.components.readableNetworkError
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     app: KwhaleApp,
@@ -89,6 +114,7 @@ fun HomeScreen(
     onOpenProfile: () -> Unit = {},
     onOpenCollection: (String, String) -> Unit = { _, _ -> },
     onDownloads: () -> Unit = {},
+    onHistory: () -> Unit = {},
 ) {
     val cached = remember { app.cache.read(ContentCache.HOME, HomeSnapshot.serializer()) }
     var home by remember { mutableStateOf(cached?.home) }
@@ -102,12 +128,20 @@ fun HomeScreen(
     var promptError by remember { mutableStateOf<String?>(null) }
     var loadingMixId by remember { mutableStateOf<String?>(null) }
 
-    val likedOverrides by app.reactions.likedOverrides.collectAsState()
-    val playerState by app.player.state.collectAsState()
+    val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val playerState by app.player.state.collectAsStateWithLifecycle()
+    val serverConfig by app.serverConfigFlow.collectAsStateWithLifecycle()
+    val aiMixEnabled = serverConfig?.features?.aiMix ?: true
     val currentRemoteId = playerState.current?.remoteId
     val snackbar = LocalSnackbarHost.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+    val isDark = !MaterialTheme.colorScheme.surface.isLightColor()
+    val dailyCoverKey = remember {
+        java.util.Calendar.getInstance().let {
+            "${it.get(java.util.Calendar.YEAR)}-${it.get(java.util.Calendar.DAY_OF_YEAR)}"
+        }
+    }
 
     LaunchedEffect(reload) {
         if (reload == 0 && home != null && app.cache.isFresh(ContentCache.HOME, 180_000)) {
@@ -135,7 +169,7 @@ fun HomeScreen(
                 )
             }
         }.onFailure { err ->
-            val msg = err.message ?: "Ошибка сети"
+            val msg = readableNetworkError(err)
             error = msg
             if (home != null) {
                 snackbar?.showSnackbar("Не удалось обновить: $msg")
@@ -161,7 +195,6 @@ fun HomeScreen(
     }
 
     val sections = home?.sections.orEmpty()
-
     val heroMixes = mixes.filter { it.kind == "personal" || it.kind == "discovery" }
     val moodMixes = mixes.filter { it.kind == "mood" }
     val moreMixes = mixes.filter { it.kind == "genre" || it.kind == "artist" }
@@ -254,13 +287,13 @@ fun HomeScreen(
                         )
                     }
                 }
-                .onFailure { promptError = it.message ?: "Ошибка сети" }
+                .onFailure { promptError = readableNetworkError(it) }
             promptLoading = false
         }
     }
 
     val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
-    PullToRefreshBox(
+    KwhalePullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = {
             if (!refreshing) {
@@ -275,167 +308,310 @@ fun HomeScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
+                start = 16.dp,
+                end = 16.dp,
                 top = 12.dp,
                 bottom = 28.dp + miniPlayerBottom,
             ),
         ) {
-            item {
+            // Greeting + quick History / Downloads buttons
+            item(contentType = "header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 4.dp),
+                        .padding(bottom = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Поиск")
+                    Text(
+                        text = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+                            in 5..11 -> "Доброе утро"
+                            in 12..16 -> "Добрый день"
+                            in 17..22 -> "Добрый вечер"
+                            else -> "Доброй ночи"
+                        },
+                        style = MaterialTheme.typography.headlineMediumEmphasized.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        onClick = onHistory,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.History,
+                                contentDescription = "История",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
-                    IconButton(onClick = onOpenProfile) {
-                        Surface(
-                            modifier = Modifier.size(36.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Person,
-                                    contentDescription = "Профиль",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        onClick = onDownloads,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = "Загрузки",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                 }
             }
-            item {
-                Text(
-                    text = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
-                        in 5..11 -> "Доброе утро"
-                        in 12..16 -> "Добрый день"
-                        in 17..22 -> "Добрый вечер"
-                        else -> "Доброй ночи"
-                    },
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
-            }
 
-            // Kept expanded by user decision #2; polished visuals + Go keyboard action.
-            item {
-                Card(
+            // Flagship AI Mood-Mix Hero Card (no starter chips, enlarged multi-line prompt input)
+            if (aiMixEnabled) item(contentType = "ai_prompt") {
+                val heroShape = RoundedCornerShape(26.dp)
+                val heroBrush = Brush.linearGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.primaryContainer,
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.88f),
+                    ),
+                )
+                Surface(
+                    shape = heroShape,
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ),
-                    shape = RoundedCornerShape(20.dp),
+                        .padding(bottom = 6.dp),
                 ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Собери плейлист под настроение",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(heroBrush)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "ИИ-плейлист",
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "Опиши настроение, жанр или повод",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f),
+                                    maxLines = 2,
+                                )
+                            }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = prompt,
-                            onValueChange = {
-                                prompt = it
-                                if (promptError != null) promptError = null
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("спокойный джаз на вечер, без рэпа") },
-                            trailingIcon = {
+
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 78.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Box(modifier = Modifier.weight(1f).padding(top = 2.dp)) {
+                                    if (prompt.isEmpty()) {
+                                        Text(
+                                            text = "спокойный джаз на вечер, без рэпа",
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = prompt,
+                                        onValueChange = {
+                                            prompt = it
+                                            if (promptError != null) promptError = null
+                                        },
+                                        singleLine = false,
+                                        minLines = 2,
+                                        maxLines = 4,
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 15.sp,
+                                            lineHeight = 21.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                        keyboardActions = KeyboardActions(onGo = { submitPrompt() }),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                                 if (prompt.isNotEmpty() && !promptLoading) {
-                                    IconButton(onClick = { prompt = ""; promptError = null }) {
-                                        Icon(Icons.Rounded.Clear, contentDescription = "Очистить")
+                                    IconButton(
+                                        onClick = { prompt = ""; promptError = null },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Clear,
+                                            contentDescription = "Очистить",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                 }
-                            },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(onGo = { submitPrompt() }),
-                        )
+                            }
+                        }
+
                         promptError?.let { message ->
                             Text(
                                 text = message,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(top = 6.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp),
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
+
                         Button(
                             onClick = { submitPrompt() },
                             enabled = prompt.isNotBlank() && !promptLoading,
-                            modifier = Modifier.fillMaxWidth(),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
                         ) {
                             if (promptLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
+                                KwhaleLoadingIndicator(
+                                    size = 22.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                 )
                             } else {
-                                Text("Собрать")
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Собрать",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
                         }
                     }
                 }
             }
 
+            // Mixes Variant A: portrait art cards with procedural art + floating white Play CTA
             if (heroMixes.isNotEmpty()) {
-                item { SectionHeader("Миксы для тебя") }
-                item {
+                item(contentType = "header") { SectionHeader("Миксы для тебя") }
+                item(contentType = "carousel") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(heroMixes, key = { it.id }) { mix ->
+                        itemsIndexedUnique(heroMixes, key = { _, mix -> mix.id }) { _, mix ->
                             val isLoading = loadingMixId == mix.id
-                            Card(
-                                modifier = Modifier
-                                    .width(260.dp)
-                                    .height(140.dp),
+                            val shape = RoundedCornerShape(22.dp)
+                            Surface(
                                 onClick = { playMix(mix) },
                                 enabled = loadingMixId == null,
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                ),
-                                shape = RoundedCornerShape(20.dp),
+                                shape = shape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .width(164.dp)
+                                    .height(190.dp),
                             ) {
-                                Box(Modifier.fillMaxSize().padding(16.dp)) {
-                                    Column(
+                                Box(Modifier.fillMaxSize()) {
+                                    ProceduralCoverArt(
+                                        seed = "${mix.id}:${mix.title}:$dailyCoverKey",
+                                        dark = true,
                                         modifier = Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.SpaceBetween,
+                                    )
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colorStops = arrayOf(
+                                                        0.0f to Color.Transparent,
+                                                        0.38f to Color.Black.copy(alpha = 0.12f),
+                                                        1.0f to Color.Black.copy(alpha = 0.82f),
+                                                    ),
+                                                ),
+                                            ),
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.White,
+                                        contentColor = Color(0xFF141414),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(12.dp)
+                                            .size(36.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (isLoading) {
+                                                KwhaleLoadingIndicator(
+                                                    size = 18.dp,
+                                                    color = Color(0xFF141414),
+                                                )
+                                            } else {
+                                                Icon(
+                                                    Icons.Rounded.PlayArrow,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(21.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 14.dp),
                                     ) {
                                         Text(
                                             text = mix.title,
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            style = MaterialTheme.typography.titleMediumEmphasized,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
+                                        Spacer(Modifier.height(3.dp))
                                         Text(
                                             text = mix.subtitle ?: KwhalePlural.tracks(mix.trackCount),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                                        )
-                                    }
-                                    if (isLoading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .size(20.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                                            color = Color.White.copy(alpha = 0.88f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
@@ -445,43 +621,73 @@ fun HomeScreen(
                 }
             }
 
+            // Moods: 2-column grid with themed circular icon badges
             if (moodMixes.isNotEmpty()) {
-                item { SectionHeader("Настроение") }
-                item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(moodMixes, key = { it.id }) { mix ->
-                            val isLoading = loadingMixId == mix.id
-                            Card(
-                                modifier = Modifier.width(150.dp),
-                                onClick = { playMix(mix) },
-                                enabled = loadingMixId == null,
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                ),
-                                shape = RoundedCornerShape(16.dp),
+                item(contentType = "header") { SectionHeader("Настроение") }
+                item(contentType = "mood_grid") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        moodMixes.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Column(Modifier.padding(14.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = mix.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (isLoading) {
-                                            Spacer(Modifier.width(6.dp))
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(14.dp),
-                                                strokeWidth = 2.dp,
-                                            )
+                                pair.forEach { mix ->
+                                    val isLoading = loadingMixId == mix.id
+                                    val badge = moodBadgeStyle(mix, isDark)
+                                    Surface(
+                                        onClick = { playMix(mix) },
+                                        enabled = loadingMixId == null,
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = badge.bg,
+                                                contentColor = badge.fg,
+                                                modifier = Modifier.size(38.dp),
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    if (isLoading) {
+                                                        KwhaleLoadingIndicator(
+                                                            size = 18.dp,
+                                                            color = badge.fg,
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = badge.icon,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = mix.title,
+                                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = KwhalePlural.tracks(mix.trackCount),
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
                                     }
-                                    Text(
-                                        text = KwhalePlural.tracks(mix.trackCount),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
@@ -490,29 +696,21 @@ fun HomeScreen(
             }
 
             if (moreMixes.isNotEmpty()) {
-                item {
+                item(contentType = "carousel") {
+                    Spacer(Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(moreMixes, key = { it.id }) { mix ->
-                            FilterChip(
+                        itemsUnique(moreMixes, key = { it.id }) { mix ->
+                            ExpressiveTonalPill(
+                                label = mix.title,
                                 selected = loadingMixId == mix.id,
                                 enabled = loadingMixId == null,
                                 onClick = { playMix(mix) },
-                                label = {
-                                    Text(
-                                        text = mix.title,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
                             )
                         }
                     }
                 }
             }
 
-            // Library-owned / duplicated blocks are not rendered on Home:
-            // collections and liked tracks live in Library; personal/discovery
-            // shelves repeat the mix cards above.
             val homeDuplicates = setOf(
                 "playlists",
                 "albums",
@@ -523,24 +721,101 @@ fun HomeScreen(
             )
             sections.filterNot { it.id in homeDuplicates }.forEach { section ->
                 when (section.id) {
+                    // Recent Variant A: compact 2x2 Quick Picks grid
                     "recent" -> {
-                        item { SectionHeader("Недавно играли", action = "Все", onAction = { onSeeAll("recent") }) }
-                        item {
-                            TrackCarousel(
-                                section = section,
-                                app = app,
-                                currentRemoteId = currentRemoteId,
-                                onPlay = { tracks, index ->
-                                    app.player.playQueue(tracks.map { it.toUi(app.api) }, index, surface = "home")
-                                },
-                                onMenu = onTrackMenu,
-                            )
+                        val recentTracks = section.items.mapNotNull { it.track }.take(4)
+                        if (recentTracks.isNotEmpty()) {
+                            item(contentType = "header") {
+                                SectionHeader("Недавно играли", action = "Все", onAction = { onSeeAll("recent") })
+                            }
+                            item(contentType = "recent_grid") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    recentTracks.chunked(2).forEachIndexed { rowIdx, pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            pair.forEachIndexed { colIdx, track ->
+                                                val realIndex = rowIdx * 2 + colIdx
+                                                val isPlayingNow = track.id == currentRemoteId
+                                                val tileBg = if (isPlayingNow) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                                }
+                                                val tileTitleColor = if (isPlayingNow) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                                val tileSubColor = if (isPlayingNow) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                                val shape = RoundedCornerShape(16.dp)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(shape)
+                                                        .background(tileBg)
+                                                        .combinedClickable(
+                                                            onClick = {
+                                                                app.player.playQueue(
+                                                                    section.items.mapNotNull { it.track }.map { it.toUi(app.api) },
+                                                                    realIndex,
+                                                                    surface = "home",
+                                                                )
+                                                            },
+                                                            onLongClick = { onTrackMenu(track) },
+                                                        )
+                                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                ) {
+                                                    CoverArt(
+                                                        imageUrl = track.imageUrl(app.api, size = "sm"),
+                                                        modifier = Modifier.size(42.dp),
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        iconSize = 18,
+                                                        decodeSizeDp = 64.dp,
+                                                        seed = track.coverSeed(),
+                                                    )
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = track.title,
+                                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                            ),
+                                                            color = tileTitleColor,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            text = track.artistLine(),
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                                            color = tileSubColor,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (pair.size == 1) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     else -> {
                         when (section.kind) {
                             "banner" -> {
-                                item {
+                                item(contentType = "card") {
+                                    Spacer(Modifier.height(12.dp))
                                     section.items.firstOrNull()?.banner?.let { banner ->
                                         BannerCard(
                                             banner = banner,
@@ -552,7 +827,7 @@ fun HomeScreen(
                                 }
                             }
                             "shelf" -> {
-                                item {
+                                item(contentType = "header") {
                                     SectionHeader(section.title ?: "Треки")
                                     TrackCarousel(
                                         section = section,
@@ -566,7 +841,7 @@ fun HomeScreen(
                                 }
                             }
                             "list" -> {
-                                item { SectionHeader(section.title ?: "Треки") }
+                                item(contentType = "header") { SectionHeader(section.title ?: "Треки") }
                                 TrackItems(
                                     section = section,
                                     app = app,
@@ -591,6 +866,58 @@ fun HomeScreen(
     }
 }
 
+private data class MoodBadgeStyle(
+    val icon: ImageVector,
+    val bg: Color,
+    val fg: Color,
+)
+
+private fun moodBadgeStyle(mix: Mix, dark: Boolean): MoodBadgeStyle {
+    val key = "${mix.id} ${mix.title}".lowercase()
+    return when {
+        "вечеринк" in key || "party" in key -> MoodBadgeStyle(
+            icon = Icons.Rounded.Celebration,
+            bg = if (dark) Color(0xFF561634) else Color(0xFFFFD6E6),
+            fg = if (dark) Color(0xFFFFB0D0) else Color(0xFF7D0F44),
+        )
+        "утр" in key || "morning" in key || "бодр" in key -> MoodBadgeStyle(
+            icon = Icons.Rounded.WbSunny,
+            bg = if (dark) Color(0xFF4F3412) else Color(0xFFFFE6C7),
+            fg = if (dark) Color(0xFFFFD8A6) else Color(0xFF5E3000),
+        )
+        "фокус" in key || "focus" in key || "работ" in key || "учеб" in key -> MoodBadgeStyle(
+            icon = Icons.Rounded.TrackChanges,
+            bg = if (dark) Color(0xFF153852) else Color(0xFFD6ECFF),
+            fg = if (dark) Color(0xFFAAD8FF) else Color(0xFF003865),
+        )
+        "вечер" in key || "evening" in key -> MoodBadgeStyle(
+            icon = Icons.Rounded.WbTwilight,
+            bg = if (dark) Color(0xFF4A2B16) else Color(0xFFFFDEC2),
+            fg = if (dark) Color(0xFFFFCFA8) else Color(0xFF5D2E08),
+        )
+        "ноч" in key || "night" in key || "sleep" in key || "спокой" in key || "chill" in key -> MoodBadgeStyle(
+            icon = Icons.Rounded.NightsStay,
+            bg = if (dark) Color(0xFF282152) else Color(0xFFE0DCFF),
+            fg = if (dark) Color(0xFFCFC6FF) else Color(0xFF291C66),
+        )
+        "drive" in key || "дорог" in key -> MoodBadgeStyle(
+            icon = Icons.Rounded.DirectionsCar,
+            bg = if (dark) Color(0xFF103F3C) else Color(0xFFC8F3EE),
+            fg = if (dark) Color(0xFF9BECE3) else Color(0xFF004F4A),
+        )
+        "драйв" in key || "энерг" in key || "тренир" in key || "gym" in key || "workout" in key -> MoodBadgeStyle(
+            icon = Icons.Rounded.Bolt,
+            bg = if (dark) Color(0xFF541C35) else Color(0xFFFFD8E4),
+            fg = if (dark) Color(0xFFFFB1CE) else Color(0xFF640E32),
+        )
+        else -> MoodBadgeStyle(
+            icon = Icons.Rounded.MusicNote,
+            bg = if (dark) Color(0xFF2B3446) else Color(0xFFE3E9F6),
+            fg = if (dark) Color(0xFFC7D5F2) else Color(0xFF223354),
+        )
+    }
+}
+
 @Composable
 private fun TrackCarousel(
     section: HomeSection,
@@ -601,7 +928,7 @@ private fun TrackCarousel(
 ) {
     val tracks = section.items.mapNotNull { it.track }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+        itemsIndexedUnique(tracks, key = { _, track -> track.id }) { index, track ->
             TrackTile(
                 track = track,
                 api = app.api,
@@ -623,14 +950,13 @@ private fun LazyListScope.TrackItems(
     onMenu: (ApiTrack) -> Unit,
 ) {
     val tracks = section.items.mapNotNull { it.track }
-    // lazily emitted into the parent LazyColumn (a nested Column rendered the whole
-    // list eagerly, which is O(N) for large libraries)
-    itemsIndexed(tracks, key = { index, track -> "${track.id}-$index" }) { index, track ->
+    itemsIndexedUnique(tracks, key = { index, track -> "${track.id}-$index" }) { index, track ->
         TrackRow(
             track = track,
             api = app.api,
             liked = app.reactions.isLiked(track.id, track.isLiked, likedOverrides),
             isCurrent = track.id == currentRemoteId,
+            groupedShape = groupedItemShape(index, tracks.size),
             onClick = { onPlay(tracks, index) },
             onToggleLike = { onToggleLike(track) },
             onOverflow = { onMenu(track) },
@@ -639,12 +965,6 @@ private fun LazyListScope.TrackItems(
     }
 }
 
-/**
- * Load skeleton matching the real layout (header, greeting card, two carousels).
- *
- * A centred spinner threw away the whole screen on every cold start; this keeps
- * the shape so content settles in place instead of jumping.
- */
 @Composable
 private fun HomeSkeleton() {
     org.dueattendant149.kwhale.design.KwhaleCenteredLoading()

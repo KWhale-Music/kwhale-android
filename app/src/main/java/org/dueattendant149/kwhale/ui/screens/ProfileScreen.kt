@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Edit
@@ -31,23 +33,21 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import org.dueattendant149.kwhale.design.KwhaleLoadingIndicator
+import org.dueattendant149.kwhale.ui.components.KwhaleLinearProgress
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,10 +72,15 @@ import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.network.model.EnrichmentProposal
 import org.dueattendant149.kwhale.ui.components.AccountEditDialog
 import org.dueattendant149.kwhale.ui.components.CoverArt
+import org.dueattendant149.kwhale.ui.components.ExpressiveConfirmDialog
+import org.dueattendant149.kwhale.ui.components.groupedItemShape
+import org.dueattendant149.kwhale.ui.components.itemsUnique
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 import org.dueattendant149.kwhale.ui.components.ShimmerBox
+import org.dueattendant149.kwhale.ui.components.readableNetworkError
 import java.io.File
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ProfileScreen(
     app: KwhaleApp,
@@ -95,7 +100,7 @@ fun ProfileScreen(
     var email by remember { mutableStateOf(cached?.email ?: app.api.session()?.user?.email ?: "") }
     var avatar by remember { mutableStateOf(cached?.avatar) }
     val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
-    val downloadedTracks by app.downloadObserver.downloadedTracks.collectAsState()
+    val downloadedTracks by app.downloadObserver.downloadedTracks.collectAsStateWithLifecycle()
     val downloadCount = downloadedTracks.count { it.file().exists() }
     var trackCount by remember { mutableStateOf(cached?.trackCount ?: 0) }
     var playlistCount by remember { mutableStateOf(cached?.playlistCount ?: 0) }
@@ -118,7 +123,7 @@ fun ProfileScreen(
                 reloadKey += 1
                 snackbarHost?.showSnackbar("Трек загружен в библиотеку")
             }.onFailure { err ->
-                snackbarHost?.showSnackbar("Ошибка загрузки: ${err.message ?: "неизвестная ошибка"}")
+                snackbarHost?.showSnackbar("Ошибка загрузки: ${readableNetworkError(err, "неизвестная ошибка")}")
             }
             uploading = false
         }
@@ -129,29 +134,34 @@ fun ProfileScreen(
             loading = false
             return@LaunchedEffect
         }
-        org.dueattendant149.kwhale.util.suspendRunCatching { app.api.me() }.onSuccess { me ->
+        val meRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.me() }.onSuccess { me ->
             name = me.displayName
             email = me.email.orEmpty()
             avatar = me.avatar
                 ?.takeIf { it.id.isNotBlank() && it.id != "placeholder" }
                 ?.let { app.api.imageUrl(it.id) }
         }
-        trackCount = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.libraryTracks(limit = 1).total }.getOrNull() ?: trackCount
-        playlistCount = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.libraryPlaylists(limit = 1).total }.getOrNull() ?: playlistCount
-        enrichments = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.enrichments().items }.getOrDefault(enrichments)
-        app.cache.write(
-            ContentCache.PROFILE,
-            ProfileSnapshot.serializer(),
-            ProfileSnapshot(
-                name = name,
-                email = email,
-                avatar = avatar,
-                trackCount = trackCount,
-                playlistCount = playlistCount,
-                downloadCount = downloadCount,
-                enrichments = enrichments,
-            ),
-        )
+        val tracksRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.libraryTracks(limit = 1).total }
+            .onSuccess { total -> if (total != null) trackCount = total }
+        val playlistsRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.libraryPlaylists(limit = 1).total }
+            .onSuccess { total -> if (total != null) playlistCount = total }
+        val enrichRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.enrichments().items }
+            .onSuccess { enrichments = it }
+        if (meRes.isSuccess && (tracksRes.isSuccess || playlistsRes.isSuccess || enrichRes.isSuccess)) {
+            app.cache.write(
+                ContentCache.PROFILE,
+                ProfileSnapshot.serializer(),
+                ProfileSnapshot(
+                    name = name,
+                    email = email,
+                    avatar = avatar,
+                    trackCount = trackCount,
+                    playlistCount = playlistCount,
+                    downloadCount = downloadCount,
+                    enrichments = enrichments,
+                ),
+            )
+        }
         loading = false
     }
 
@@ -160,33 +170,41 @@ fun ProfileScreen(
         return
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        contentPadding = PaddingValues(
-            top = 24.dp,
-            bottom = 28.dp + miniPlayerBottom,
-        ),
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        item {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 960.dp)
+                .fillMaxWidth()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 20.dp,
+                bottom = 36.dp + miniPlayerBottom,
+            ),
+        ) {
+        item(contentType = "block") {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.size(88.dp)) {
+                Box(Modifier.size(84.dp)) {
                     CoverArt(
                         imageUrl = avatar,
                         modifier = Modifier.fillMaxSize(),
                         shape = CircleShape,
                         iconSize = 34,
+                        decodeSizeDp = 128.dp,
                         seed = name,
                     )
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = name,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
                     textAlign = TextAlign.Center,
                 )
                 if (email.isNotBlank()) {
@@ -199,31 +217,32 @@ fun ProfileScreen(
                 }
             }
         }
-        item {
+        item(contentType = "block") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Stat(KwhalePlural.formatted(trackCount), "в библиотеке")
+                Stat(KwhalePlural.formatted(trackCount), "в библиотеке", Modifier.weight(1f))
                 Stat(
                     KwhalePlural.formatted(playlistCount),
                     KwhalePlural.playlists(playlistCount).substringAfter(' '),
+                    Modifier.weight(1f),
                 )
-                Stat(KwhalePlural.formatted(downloadCount), "скачано")
+                Stat(KwhalePlural.formatted(downloadCount), "скачано", Modifier.weight(1f))
             }
         }
         if (enrichments.isNotEmpty()) {
-            item {
+            item(contentType = "text") {
                 Text(
                     "Предложения по метаданным",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(vertical = 8.dp),
                 )
             }
-            items(enrichments, key = { it.id }) { prop ->
+            itemsUnique(enrichments, key = { it.id }) { prop ->
                 EnrichmentCard(
                     proposal = prop,
                     onConfirm = {
@@ -255,21 +274,37 @@ fun ProfileScreen(
                 )
             }
         }
-        item { HorizontalDivider(Modifier.padding(horizontal = 20.dp)) }
-        item {
-            ProfileRow("Изменить профиль и пароль", Icons.Rounded.Edit, { showEditProfile = true })
+        // Group 1: Account & Media
+        item(contentType = "row") {
+            ProfileRow(
+                title = "Изменить профиль и пароль",
+                icon = Icons.Rounded.Edit,
+                shape = groupedItemShape(0, 4),
+                onClick = { showEditProfile = true },
+            )
         }
-        item {
-            ProfileRow("История", Icons.Rounded.History, onHistory)
+        item(contentType = "row") {
+            ProfileRow(
+                title = "История",
+                icon = Icons.Rounded.History,
+                shape = groupedItemShape(1, 4),
+                onClick = onHistory,
+            )
         }
-        item {
-            ProfileRow("Скачано", Icons.Rounded.CloudDownload, onDownloads)
+        item(contentType = "row") {
+            ProfileRow(
+                title = "Скачано",
+                icon = Icons.Rounded.CloudDownload,
+                shape = groupedItemShape(2, 4),
+                onClick = onDownloads,
+            )
         }
-        item {
+        item(contentType = "row") {
             Column {
                 ProfileRow(
                     title = if (uploading) "Загружаем трек…" else "Загрузить трек",
                     icon = Icons.Rounded.Upload,
+                    shape = groupedItemShape(3, 4),
                     onClick = {
                         if (!uploading) uploadLauncher.launch(arrayOf("audio/*"))
                     },
@@ -277,39 +312,57 @@ fun ProfileScreen(
                     loading = uploading,
                 )
                 if (uploading) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 2.dp),
+                    KwhaleLinearProgress(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             }
         }
-        item { HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
-        item {
-            ProfileRow("Оформление", Icons.Rounded.Palette, onAppearance)
+        item(contentType = "spacer") { Spacer(Modifier.height(14.dp)) }
+        // Group 2: App Settings
+        item(contentType = "row") {
+            ProfileRow(
+                title = "Оформление",
+                icon = Icons.Rounded.Palette,
+                shape = groupedItemShape(0, 4),
+                onClick = onAppearance,
+            )
         }
-        item {
-            ProfileRow("Настройки", Icons.Rounded.Settings, onSettings)
+        item(contentType = "row") {
+            ProfileRow(
+                title = "Настройки",
+                icon = Icons.Rounded.Settings,
+                shape = groupedItemShape(1, 4),
+                onClick = onSettings,
+            )
         }
-        item {
+        item(contentType = "row") {
             ProfileRow(
                 title = "Проверить обновления",
                 icon = Icons.Rounded.SystemUpdate,
+                shape = groupedItemShape(2, 4),
                 onClick = { app.updater.checkManual() },
             )
         }
-        item {
-            ProfileRow("О приложении", Icons.Rounded.Info, onClick = { showAbout = true })
+        item(contentType = "row") {
+            ProfileRow(
+                title = "О приложении",
+                icon = Icons.Rounded.Info,
+                shape = groupedItemShape(3, 4),
+                onClick = { showAbout = true },
+            )
         }
-        item { HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
-        item {
+        item(contentType = "spacer") { Spacer(Modifier.height(14.dp)) }
+        // Group 3: Sign out
+        item(contentType = "row") {
             ProfileRow(
                 title = "Выйти",
                 icon = Icons.AutoMirrored.Rounded.Logout,
+                shape = groupedItemShape(0, 1),
                 onClick = { confirmLogout = true },
                 destructive = true,
             )
+        }
         }
     }
 
@@ -334,52 +387,58 @@ fun ProfileScreen(
     }
 
     if (showAbout) {
-        AlertDialog(
-            onDismissRequest = { showAbout = false },
-            title = { Text("KWhale") },
-            text = {
-                Text(
-                    "Версия ${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})\n" +
-                        "Сервер: ${app.settings.apiBaseUrl}",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showAbout = false }) { Text("Закрыть") }
-            },
+        ExpressiveConfirmDialog(
+            icon = Icons.Rounded.Info,
+            title = "KWhale",
+            message = "Версия ${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})\n" +
+                "Сервер: ${app.settings.apiBaseUrl}",
+            confirmLabel = "Закрыть",
+            dismissLabel = null,
+            onConfirm = { showAbout = false },
+            onDismiss = { showAbout = false },
         )
     }
 
     if (confirmLogout) {
-        AlertDialog(
-            onDismissRequest = { confirmLogout = false },
-            title = { Text("Выйти из аккаунта?") },
-            text = { Text("Вы сможете снова войти по email или выбрать другой сервер.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmLogout = false
-                        onLogout()
-                    },
-                ) {
-                    Text("Выйти", color = MaterialTheme.colorScheme.error)
-                }
+        ExpressiveConfirmDialog(
+            icon = Icons.AutoMirrored.Rounded.Logout,
+            title = "Выйти из аккаунта?",
+            message = "Вы сможете снова войти по email или выбрать другой сервер.",
+            confirmLabel = "Выйти",
+            destructive = true,
+            onConfirm = {
+                confirmLogout = false
+                onLogout()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) { Text("Отмена") }
-            },
+            onDismiss = { confirmLogout = false },
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Stat(value: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, style = MaterialTheme.typography.headlineSmall)
-        Text(
-            label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMediumEmphasized.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -388,48 +447,71 @@ private fun ProfileRow(
     title: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
+    shape: RoundedCornerShape = RoundedCornerShape(20.dp),
     destructive: Boolean = false,
     enabled: Boolean = true,
     loading: Boolean = false,
 ) {
-    ListItem(
-        headlineContent = {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 1.dp),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        onClick = onClick,
+        enabled = enabled,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (destructive) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = when {
+                            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                            destructive -> MaterialTheme.colorScheme.onErrorContainer
+                            else -> MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
             Text(
-                title,
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
                 color = when {
                     !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
                     destructive -> MaterialTheme.colorScheme.error
                     else -> MaterialTheme.colorScheme.onSurface
                 },
+                modifier = Modifier.weight(1f),
             )
-        },
-        leadingContent = {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = when {
-                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                    destructive -> MaterialTheme.colorScheme.error
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-        },
-        trailingContent = if (loading) {
-            {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
+            if (loading) {
+                KwhaleLoadingIndicator(size = 20.dp)
+            } else {
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.size(20.dp),
                 )
             }
-        } else {
-            null
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 4.dp),
-    )
+        }
+    }
 }
 
 @Composable
@@ -448,11 +530,11 @@ private fun EnrichmentCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp),
+            .padding(vertical = 6.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(22.dp),
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(
@@ -467,11 +549,10 @@ private fun EnrichmentCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            Row {
-                Button(onClick = onConfirm) { Text("Подтвердить") }
-                Spacer(Modifier.width(8.dp))
-                OutlinedButton(onClick = onReject) { Text("Отклонить") }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(shape = CircleShape, onClick = onConfirm) { Text("Подтвердить") }
+                FilledTonalButton(shape = CircleShape, onClick = onReject) { Text("Отклонить") }
             }
         }
     }

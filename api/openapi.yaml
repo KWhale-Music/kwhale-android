@@ -1236,6 +1236,61 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /uploads/enrichments:
+    get:
+      tags: [Uploads]
+      operationId: listUploadEnrichments
+      summary: Список ожидающих предложений обогащения метаданных загруженных треков
+      responses:
+        '200':
+          description: Список предложений
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrichmentListResponse' }
+
+  /uploads/enrichments/{proposalId}/confirm:
+    post:
+      tags: [Uploads]
+      operationId: confirmUploadEnrichment
+      summary: Подтвердить предложение обогащения метаданных
+      parameters:
+        - name: proposalId
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Предложение применено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  trackId: { type: integer, format: int64 }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /uploads/enrichments/{proposalId}/reject:
+    post:
+      tags: [Uploads]
+      operationId: rejectUploadEnrichment
+      summary: Отклонить предложение обогащения метаданных
+      parameters:
+        - name: proposalId
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Предложение отклонено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /events:
     post:
       tags: [Events]
@@ -2257,3 +2312,25 @@ components:
         trackIds:
           type: array
           items: { type: string }
+
+    EnrichmentProposal:
+      type: object
+      required: [id, trackId, title, artists, proposed]
+      properties:
+        id: { type: integer, format: int64 }
+        trackId: { type: integer, format: int64 }
+        title: { type: string }
+        artists:
+          type: array
+          items: { type: string }
+        proposed: { type: object, additionalProperties: true }
+        source: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time, nullable: true }
+
+    EnrichmentListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/EnrichmentProposal' }

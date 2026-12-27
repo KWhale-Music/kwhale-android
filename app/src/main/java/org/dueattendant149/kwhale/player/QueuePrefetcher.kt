@@ -30,8 +30,8 @@ import org.dueattendant149.kwhale.SettingsStore
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class QueuePrefetcher(
     context: Context,
-    private val cache: Cache,
-    upstreamFactory: DataSource.Factory,
+    private val cacheProvider: () -> Cache?,
+    private val upstreamFactoryProvider: () -> DataSource.Factory,
     private val settings: SettingsStore,
     private val player: Player,
 ) : Player.Listener {
@@ -46,11 +46,6 @@ class QueuePrefetcher(
     @Volatile
     private var lastWindow: String? = null
 
-    private val prefetchFactory = CacheDataSource.Factory()
-        .setCache(cache)
-        .setUpstreamDataSourceFactory(upstreamFactory)
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-
     init {
         player.addListener(this)
         schedule()
@@ -62,6 +57,16 @@ class QueuePrefetcher(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         schedule()
+    }
+
+    fun onSettingChanged() {
+        lastWindow = null
+        if (!settings.prefetchEnabled || settings.cacheLimitMb <= 0) {
+            job?.cancel()
+            activeWriter?.cancel()
+        } else {
+            schedule()
+        }
     }
 
     fun release() {
@@ -100,11 +105,15 @@ class QueuePrefetcher(
         val count = player.mediaItemCount
         if (count == 0) {
             lastWindow = null
+            job?.cancel()
+            activeWriter?.cancel()
             return
         }
         val start = (player.currentMediaItemIndex + 1).coerceAtLeast(0)
         if (start >= count) {
             lastWindow = null
+            job?.cancel()
+            activeWriter?.cancel()
             return
         }
         val end = minOf(count, start + LOOKAHEAD)
@@ -133,6 +142,11 @@ class QueuePrefetcher(
                     .setKey(key)
                     .setLength(limit)
                     .build()
+                val cache = cacheProvider() ?: return@launch
+                val prefetchFactory = CacheDataSource.Factory()
+                    .setCache(cache)
+                    .setUpstreamDataSourceFactory(upstreamFactoryProvider())
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 val writer = CacheWriter(
                     prefetchFactory.createDataSourceForDownloading(),
                     dataSpec,
@@ -143,6 +157,8 @@ class QueuePrefetcher(
                 try {
                     Log.i(TAG, "prefetch head start $key (${limit / 1024} KiB)")
                     writer.cache()
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
                 } catch (error: Exception) {
                     if (isActive) Log.w(TAG, "prefetch failed $key: ${error.message}")
                 } finally {
@@ -156,9 +172,7 @@ class QueuePrefetcher(
         val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
         val network = manager.activeNetwork ?: return false
         val capabilities = manager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
     companion object {

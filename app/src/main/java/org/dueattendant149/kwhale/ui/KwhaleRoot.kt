@@ -2,13 +2,16 @@ package org.dueattendant149.kwhale.ui
 
 import android.net.Uri
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -18,7 +21,17 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,6 +55,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -52,6 +69,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -66,8 +84,8 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import org.dueattendant149.kwhale.ui.components.KwhaleSnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,18 +93,21 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
+import org.dueattendant149.kwhale.player.PlaybackPosition
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -116,9 +137,13 @@ import org.dueattendant149.kwhale.network.model.Playlist
 import org.dueattendant149.kwhale.network.model.ShareKind
 import org.dueattendant149.kwhale.network.model.Track as ApiTrack
 import org.dueattendant149.kwhale.BuildConfig
+import org.dueattendant149.kwhale.ui.components.MiniPlayer
+import org.dueattendant149.kwhale.ui.components.rememberWindowWidthDp
+import org.dueattendant149.kwhale.ui.sheets.AddToPlaylistSheet
 import org.dueattendant149.kwhale.ui.components.AppUpdateDialog
 import org.dueattendant149.kwhale.ui.components.CoverArt
 import org.dueattendant149.kwhale.ui.components.ErrorState
+import org.dueattendant149.kwhale.ui.components.ExpressiveModalBottomSheet
 import org.dueattendant149.kwhale.ui.components.LocalSnackbarHost
 import org.dueattendant149.kwhale.ui.components.artistLine
 import org.dueattendant149.kwhale.ui.components.imageUrl
@@ -143,8 +168,9 @@ import org.dueattendant149.kwhale.ui.sheets.SharedTrackSheet
 import org.dueattendant149.kwhale.ui.sheets.TrackMenuSheet
 
 private val tabRoutes = setOf("home", "search", "library", "profile")
+private val hideNavRoutes = setOf("settings", "appearance")
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KwhaleRoot(
     app: KwhaleApp,
@@ -161,7 +187,7 @@ fun KwhaleRoot(
     onDeepLinkHandled: () -> Unit = {},
 ) {
     val navController = rememberNavController()
-    val playerState by app.player.state.collectAsState()
+    val playerState by app.player.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -176,8 +202,24 @@ fun KwhaleRoot(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
-    val showNav = route in tabRoutes
+    var activeTab by rememberSaveable { mutableStateOf("home") }
+    LaunchedEffect(route) {
+        if (route in tabRoutes) activeTab = route!!
+    }
+    // Keep bottom navigation visible on Artist, Album, Playlist, History, Downloads, and See-All.
+    val showNav = route != null && route !in hideNavRoutes
     val showMini = playerState.current != null
+
+    fun onSelectTab(target: String) {
+        if (route == target) return
+        if (activeTab == target) {
+            val popped = navController.popBackStack(target, inclusive = false)
+            if (!popped) navController.navigateTop(target)
+        } else {
+            activeTab = target
+            navController.navigateTop(target)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val playerSnackbarHostState = remember { SnackbarHostState() }
@@ -295,8 +337,7 @@ fun KwhaleRoot(
     }
     AppUpdateDialog(updater = app.updater, currentVersionName = BuildConfig.VERSION_NAME)
 
-    val configuration = LocalConfiguration.current
-    val useRail = configuration.screenWidthDp >= 600
+    val useRail = rememberWindowWidthDp() >= 600
     val hasBottomBar = showNav && !useRail
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val miniBottomPadding = (if (hasBottomBar) 0.dp else navBarInset) +
@@ -310,27 +351,27 @@ fun KwhaleRoot(
             ) {
                 Spacer(Modifier.statusBarsPadding().height(KwhaleSpacing.md))
                 NavigationRailItem(
-                    selected = route == "home",
-                    onClick = { navController.navigateTop("home") },
-                    icon = { Icon(Icons.Rounded.Home, null) },
+                    selected = activeTab == "home",
+                    onClick = { onSelectTab("home") },
+                    icon = { Icon(if (activeTab == "home") Icons.Rounded.Home else Icons.Outlined.Home, null) },
                     label = { Text("Главная") },
                 )
                 NavigationRailItem(
-                    selected = route == "search",
-                    onClick = { navController.navigateTop("search") },
-                    icon = { Icon(Icons.Rounded.Search, null) },
+                    selected = activeTab == "search",
+                    onClick = { onSelectTab("search") },
+                    icon = { Icon(if (activeTab == "search") Icons.Rounded.Search else Icons.Outlined.Search, null) },
                     label = { Text("Поиск") },
                 )
                 NavigationRailItem(
-                    selected = route == "library",
-                    onClick = { navController.navigateTop("library") },
-                    icon = { Icon(Icons.Rounded.LibraryMusic, null) },
+                    selected = activeTab == "library",
+                    onClick = { onSelectTab("library") },
+                    icon = { Icon(if (activeTab == "library") Icons.Rounded.LibraryMusic else Icons.Outlined.LibraryMusic, null) },
                     label = { Text("Библиотека") },
                 )
                 NavigationRailItem(
-                    selected = route == "profile",
-                    onClick = { navController.navigateTop("profile") },
-                    icon = { Icon(Icons.Rounded.Person, null) },
+                    selected = activeTab == "profile",
+                    onClick = { onSelectTab("profile") },
+                    icon = { Icon(if (activeTab == "profile") Icons.Rounded.Person else Icons.Outlined.Person, null) },
                     label = { Text("Профиль") },
                 )
             }
@@ -348,7 +389,7 @@ fun KwhaleRoot(
                 Scaffold(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = {
-                        SnackbarHost(
+                        KwhaleSnackbarHost(
                             hostState = snackbarHostState,
                             modifier = Modifier.padding(bottom = miniBottomPadding),
                         )
@@ -357,28 +398,28 @@ fun KwhaleRoot(
                         if (hasBottomBar) {
                             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                                 NavigationBarItem(
-                                    selected = route == "home",
-                                    onClick = { navController.navigateTop("home") },
-                                    icon = { Icon(Icons.Rounded.Home, null) },
-                                    label = { Text("Главная") },
+                                    selected = activeTab == "home",
+                                    onClick = { onSelectTab("home") },
+                                    icon = { Icon(if (activeTab == "home") Icons.Rounded.Home else Icons.Outlined.Home, null) },
+                                    label = { Text("Главная", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 )
                                 NavigationBarItem(
-                                    selected = route == "search",
-                                    onClick = { navController.navigateTop("search") },
-                                    icon = { Icon(Icons.Rounded.Search, null) },
-                                    label = { Text("Поиск") },
+                                    selected = activeTab == "search",
+                                    onClick = { onSelectTab("search") },
+                                    icon = { Icon(if (activeTab == "search") Icons.Rounded.Search else Icons.Outlined.Search, null) },
+                                    label = { Text("Поиск", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 )
                                 NavigationBarItem(
-                                    selected = route == "library",
-                                    onClick = { navController.navigateTop("library") },
-                                    icon = { Icon(Icons.Rounded.LibraryMusic, null) },
-                                    label = { Text("Библиотека") },
+                                    selected = activeTab == "library",
+                                    onClick = { onSelectTab("library") },
+                                    icon = { Icon(if (activeTab == "library") Icons.Rounded.LibraryMusic else Icons.Outlined.LibraryMusic, null) },
+                                    label = { Text("Библиотека", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 )
                                 NavigationBarItem(
-                                    selected = route == "profile",
-                                    onClick = { navController.navigateTop("profile") },
-                                    icon = { Icon(Icons.Rounded.Person, null) },
-                                    label = { Text("Профиль") },
+                                    selected = activeTab == "profile",
+                                    onClick = { onSelectTab("profile") },
+                                    icon = { Icon(if (activeTab == "profile") Icons.Rounded.Person else Icons.Outlined.Person, null) },
+                                    label = { Text("Профиль", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 )
                             }
                         }
@@ -391,18 +432,14 @@ fun KwhaleRoot(
                         entry?.destination?.route?.let { it in tabRoutes } == true
 
                     val calmEnter = fadeIn(
-                        tween(180, easing = KwhaleMotion.emphasizedDecelerate),
+                        tween(140, easing = KwhaleMotion.emphasizedDecelerate),
                     )
                     val quickExit = fadeOut(
-                        tween(100, easing = KwhaleMotion.emphasizedAccelerate),
+                        tween(90, easing = KwhaleMotion.emphasizedAccelerate),
                     )
-                    // Snappy, overlapping crossfade without an empty gap or zoom snap.
+                    // Snappy overlapping crossfade without blank gap.
                     val fadeThroughEnter = fadeIn(
-                        tween(
-                            160,
-                            delayMillis = 40,
-                            easing = KwhaleMotion.emphasizedDecelerate,
-                        ),
+                        tween(140, easing = KwhaleMotion.emphasizedDecelerate),
                     )
                     val pushEnter = if (reducedMotion) {
                         calmEnter
@@ -482,6 +519,7 @@ fun KwhaleRoot(
                     onOpenProfile = { navController.navigateTop("profile") },
                     onOpenCollection = { kind, id -> navController.navigate("collection/$kind/$id") },
                     onDownloads = { navController.navigate("downloads") },
+                    onHistory = { navController.navigate("history") },
                 )
             }
             composable("search") {
@@ -607,7 +645,7 @@ fun KwhaleRoot(
                     activeIndex = playerState.index,
                     isPlaying = playerState.isPlaying,
                     isBuffering = playerState.isBuffering,
-                    progress = playerState.progress,
+                    positionFlow = app.player.position,
                     reducedMotion = reducedMotion,
                     onOpen = { showPlayer = true },
                     onToggle = app.player::toggle,
@@ -618,53 +656,132 @@ fun KwhaleRoot(
         }
     }
 
-    if (showPlayer && playerState.current != null) {
-        ModalBottomSheet(
-            onDismissRequest = { showPlayer = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            sheetMaxWidth = Dp.Unspecified,
-            // Opaque container: with Color.Transparent the artwork cross-fade
-            // composited at ~75% alpha and the screen underneath showed through
-            // («растворение», 2026-11-19 video).
-            containerColor = MaterialTheme.colorScheme.surface,
-            dragHandle = null,
-            contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-        ) {
-            PlayerScreen(
-                app = app,
-                state = playerState,
-                snackbarHostState = playerSnackbarHostState,
-                onClose = { showPlayer = false },
-                onOpenArtist = { id -> showPlayer = false; navController.navigate("collection/artist/$id") },
-                onOpenAlbum = { id -> showPlayer = false; navController.navigate("collection/album/$id") },
-                onLyrics = { showLyrics = true },
-                onQueue = { showQueue = true },
-                onMenu = { menuTrack = it },
-                onShare = { t ->
-                    shareTarget = ShareTarget(
-                        kind = ShareKind.TRACK,
-                        id = t.remoteId.orEmpty(),
-                        title = t.title,
-                        subtitle = t.artist,
-                        meta = t.album,
-                        coverUrl = t.coverUrl,
-                        fallbackText = buildString {
-                            append(t.artist).append(" — ").append(t.title)
-                            t.album?.let { append(" (").append(it).append(")") }
-                        },
-                        surface = "player",
-                        analyticsTrack = t,
-                    )
-                },
-            )
+    // Single-window gesture-draggable Full Player overlay (eliminates ModalBottomSheet Dialog jank).
+    val playerOpenTarget = showPlayer && playerState.current != null
+    val playerProgress = remember { Animatable(0f) }
+    var keepPlayerMounted by remember { mutableStateOf(false) }
+    val playerSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+
+    LaunchedEffect(playerOpenTarget, reducedMotion) {
+        if (playerOpenTarget) {
+            keepPlayerMounted = true
+            if (reducedMotion) {
+                playerProgress.snapTo(1f)
+            } else {
+                playerProgress.animateTo(1f, playerSpatialSpec)
+            }
+        } else if (keepPlayerMounted) {
+            if (reducedMotion) {
+                playerProgress.snapTo(0f)
+            } else {
+                playerProgress.animateTo(
+                    0f,
+                    tween(durationMillis = 200, easing = KwhaleMotion.emphasizedAccelerate),
+                )
+            }
+            keepPlayerMounted = false
+        }
+    }
+
+    BackHandler(enabled = playerOpenTarget) {
+        showPlayer = false
+    }
+
+    if (keepPlayerMounted && playerState.current != null) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val dragOffsetPx = remember { Animatable(0f) }
+            val snapBackSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+            val dismissConnection = remember(containerHeightPx, reducedMotion) {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (dragOffsetPx.value > 0f && available.y < 0f) {
+                            val consumedY = available.y.coerceAtLeast(-dragOffsetPx.value)
+                            scope.launch {
+                                dragOffsetPx.snapTo((dragOffsetPx.value + consumedY).coerceAtLeast(0f))
+                            }
+                            return Offset(0f, consumedY)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource,
+                    ): Offset {
+                        if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                            scope.launch {
+                                dragOffsetPx.snapTo((dragOffsetPx.value + available.y).coerceAtLeast(0f))
+                            }
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        val currentOffset = dragOffsetPx.value
+                        if (currentOffset > 0f) {
+                            val shouldDismiss = currentOffset > containerHeightPx * 0.16f || available.y > 900f
+                            if (shouldDismiss) {
+                                val progressLeft = (1f - currentOffset / containerHeightPx).coerceIn(0f, 1f)
+                                playerProgress.snapTo(progressLeft)
+                                dragOffsetPx.snapTo(0f)
+                                showPlayer = false
+                            } else if (reducedMotion) {
+                                dragOffsetPx.snapTo(0f)
+                            } else {
+                                dragOffsetPx.animateTo(0f, snapBackSpec)
+                            }
+                            return available
+                        }
+                        return Velocity.Zero
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val closedOffset = (1f - playerProgress.value) * size.height
+                        translationY = (closedOffset + dragOffsetPx.value).coerceAtLeast(0f)
+                    }
+                    .background(MaterialTheme.colorScheme.surface)
+                    .nestedScroll(dismissConnection),
+            ) {
+                PlayerScreen(
+                    app = app,
+                    state = playerState,
+                    snackbarHostState = playerSnackbarHostState,
+                    onClose = { showPlayer = false },
+                    onOpenArtist = { id -> showPlayer = false; navController.navigate("collection/artist/$id") },
+                    onOpenAlbum = { id -> showPlayer = false; navController.navigate("collection/album/$id") },
+                    onLyrics = { showLyrics = true },
+                    onQueue = { showQueue = true },
+                    onMenu = { menuTrack = it },
+                    onShare = { t ->
+                        shareTarget = ShareTarget(
+                            kind = ShareKind.TRACK,
+                            id = t.remoteId.orEmpty(),
+                            title = t.title,
+                            subtitle = t.artist,
+                            meta = t.album,
+                            coverUrl = t.coverUrl,
+                            fallbackText = buildString {
+                                append(t.artist).append(" — ").append(t.title)
+                                t.album?.let { append(" (").append(it).append(")") }
+                            },
+                            surface = "player",
+                            analyticsTrack = t,
+                        )
+                    },
+                )
+            }
         }
     }
 
     if (showQueue) {
-        ModalBottomSheet(
-            onDismissRequest = { showQueue = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { showQueue = false }) {
             QueueSheet(
                 app = app,
                 onDismiss = { showQueue = false },
@@ -674,24 +791,18 @@ fun KwhaleRoot(
 
     val lyricsTrack = playerState.current
     if (showLyrics && lyricsTrack != null) {
-        ModalBottomSheet(
-            onDismissRequest = { showLyrics = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { showLyrics = false }) {
             LyricsSheet(
                 app = app,
                 track = lyricsTrack,
-                positionMs = playerState.positionMs,
+                positionFlow = app.player.position,
                 onDismiss = { showLyrics = false },
             )
         }
     }
 
     menuTrack?.let { track ->
-        ModalBottomSheet(
-            onDismissRequest = { menuTrack = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { menuTrack = null }) {
             TrackMenuSheet(
                 app = app,
                 track = track,
@@ -740,10 +851,7 @@ fun KwhaleRoot(
     }
 
     addToPlaylistTrack?.let { track ->
-        ModalBottomSheet(
-            onDismissRequest = { addToPlaylistTrack = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { addToPlaylistTrack = null }) {
             AddToPlaylistSheet(
                 app = app,
                 track = track,
@@ -757,10 +865,7 @@ fun KwhaleRoot(
     }
 
     sharedTrack?.let { track ->
-        ModalBottomSheet(
-            onDismissRequest = { sharedTrack = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { sharedTrack = null }) {
             SharedTrackSheet(
                 app = app,
                 track = track,
@@ -794,10 +899,7 @@ fun KwhaleRoot(
     }
 
     shareTarget?.let { target ->
-        ModalBottomSheet(
-            onDismissRequest = { shareTarget = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
+        ExpressiveModalBottomSheet(onDismissRequest = { shareTarget = null }) {
             ShareSheet(
                 app = app,
                 target = target,
@@ -805,357 +907,6 @@ fun KwhaleRoot(
                 onMessage = ::showMessage,
             )
         }
-    }
-}
-
-@Composable
-private fun MiniPlayer(
-    visible: MutableTransitionState<Boolean>,
-    track: UiTrack?,
-    queue: List<UiTrack>,
-    activeIndex: Int,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    progress: Float,
-    reducedMotion: Boolean,
-    onOpen: () -> Unit,
-    onToggle: () -> Unit,
-    onNext: () -> Unit,
-    onJumpTo: (Int) -> Unit,
-) {
-    val displayTrack = track ?: return
-    val safeQueue = remember(queue) { queue }.ifEmpty { listOf(displayTrack) }
-    val safeActive = activeIndex.coerceIn(0, (safeQueue.size - 1).coerceAtLeast(0))
-    val pagerState = rememberSyncedQueuePagerState(
-        queueSize = safeQueue.size,
-        activeIndex = safeActive,
-        reducedMotion = reducedMotion,
-        onSelectPage = onJumpTo,
-    )
-
-    // The player emits progress once per second; animate between ticks so the
-    // hairline does not visibly jump.
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 240, easing = LinearEasing),
-        label = "miniProgress",
-    )
-
-    AnimatedVisibility(
-        visibleState = visible,
-        enter = if (reducedMotion) {
-            fadeIn()
-        } else {
-            slideInVertically(
-                initialOffsetY = { it },
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            ) + fadeIn(tween(180))
-        },
-        exit = if (reducedMotion) {
-            fadeOut()
-        } else {
-            slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = tween(180, easing = KwhaleMotion.emphasizedAccelerate),
-            ) + fadeOut(tween(140))
-        },
-    ) {
-        val pillShape = RoundedCornerShape(28.dp)
-        Surface(
-            modifier = Modifier
-                .widthIn(max = 640.dp)
-                .fillMaxWidth()
-                .padding(horizontal = KwhaleSpacing.xs, vertical = KwhaleSpacing.xxs)
-                .clip(pillShape)
-                .semantics {
-                    contentDescription = "Открыть плеер: ${displayTrack.title}, ${displayTrack.artist}"
-                },
-            shape = pillShape,
-            // Floating over content, not in a bottom bar. Keep the capsule in
-            // the theme's surface family: a border + shadow separates it from
-            // the page without the stark inverseSurface (white) contrast.
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-            ),
-            shadowElevation = 8.dp,
-        ) {
-            Column {
-                if (isBuffering) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Transparent,
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Transparent,
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(60.dp)
-                        .padding(end = KwhaleSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    HorizontalPager(
-                        state = pagerState,
-                        flingBehavior = queuePagerFlingBehavior(pagerState),
-                        userScrollEnabled = safeQueue.size > 1,
-                        beyondViewportPageCount = 1,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    ) { page ->
-                        val pageTrack = safeQueue.getOrNull(page) ?: displayTrack
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable(onClickLabel = "Открыть плеер", onClick = onOpen)
-                                .padding(horizontal = KwhaleSpacing.xs)
-                                .graphicsLayer {
-                                    val dist = abs(
-                                        (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction,
-                                    ).coerceIn(0f, 1f)
-                                    alpha = 1f - 0.3f * dist
-                                },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CoverArt(
-                                imageUrl = pageTrack.coverUrl,
-                                modifier = Modifier.size(46.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                iconSize = 18,
-                                seed = pageTrack.title,
-                            )
-                            Spacer(Modifier.width(KwhaleSpacing.sm))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = pageTrack.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = pageTrack.artist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                    IconButton(onClick = onToggle) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Пауза" else "Играть",
-                        )
-                    }
-                    IconButton(onClick = onNext) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AddToPlaylistSheet(
-    app: KwhaleApp,
-    track: ApiTrack,
-    onDismiss: () -> Unit,
-    onDone: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var playlists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var loadError by remember { mutableStateOf<String?>(null) }
-    var saving by remember { mutableStateOf(false) }
-    var actionError by remember { mutableStateOf<String?>(null) }
-    var showCreate by remember { mutableStateOf(false) }
-    var newName by remember { mutableStateOf("") }
-
-    fun loadPlaylists() {
-        loading = true
-        loadError = null
-        scope.launch {
-            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.playlists(limit = 100).items }
-                .onSuccess {
-                    playlists = it
-                    loading = false
-                }
-                .onFailure {
-                    loadError = "Не удалось загрузить плейлисты"
-                    loading = false
-                }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        loadPlaylists()
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 24.dp),
-    ) {
-        Text(
-            text = "В плейлист",
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-        )
-        actionError?.let { msg ->
-            Text(
-                text = msg,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
-        }
-        when {
-            loading -> {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(size = 36.dp)
-                }
-            }
-            loadError != null -> {
-                ErrorState(
-                    message = loadError ?: "Ошибка загрузки",
-                    onRetry = { loadPlaylists() },
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                )
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                ) {
-                    itemsIndexed(playlists, key = { _, p -> p.id }) { _, playlist ->
-                        ListItem(
-                            headlineContent = { Text(playlist.title) },
-                            supportingContent = { Text(KwhalePlural.tracks(playlist.trackCount)) },
-                            leadingContent = {
-                                CoverArt(
-                                    imageUrl = playlist.imageUrl(app.api),
-                                    modifier = Modifier.size(44.dp),
-                                    shape = RoundedCornerShape(8.dp),
-                                )
-                            },
-                            trailingContent = {
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier.clickable(enabled = !saving) {
-                                saving = true
-                                actionError = null
-                                scope.launch {
-                                    org.dueattendant149.kwhale.util.suspendRunCatching { app.api.addPlaylistTracks(playlist.id, listOf(track.id)) }
-                                        .onSuccess {
-                                            app.events.playlistAdd(track.toUi(app.api), playlist.id, "track_menu")
-                                            saving = false
-                                            onDone()
-                                        }
-                                        .onFailure {
-                                            saving = false
-                                            actionError = "Не удалось добавить в плейлист"
-                                        }
-                                }
-                            },
-                        )
-                    }
-                    item {
-                        ListItem(
-                            headlineContent = { Text("Новый плейлист") },
-                            leadingContent = { Icon(Icons.Rounded.Add, null) },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier.clickable(enabled = !saving) { showCreate = true },
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (showCreate) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { if (!saving) showCreate = false },
-            title = { Text("Новый плейлист") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        singleLine = true,
-                        enabled = !saving,
-                        label = { Text("Название") },
-                    )
-                    actionError?.let { msg ->
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !saving && newName.trim().isNotEmpty(),
-                    onClick = {
-                        val name = newName.trim()
-                        if (name.isNotEmpty()) {
-                            saving = true
-                            actionError = null
-                            scope.launch {
-                                org.dueattendant149.kwhale.util.suspendRunCatching {
-                                    val created = app.api.createPlaylist(
-                                        org.dueattendant149.kwhale.network.model.PlaylistCreate(name),
-                                    )
-                                    app.api.addPlaylistTracks(created.id, listOf(track.id))
-                                    created.id
-                                }.onSuccess { createdId ->
-                                    app.events.playlistAdd(track.toUi(app.api), createdId, "track_menu")
-                                    saving = false
-                                    showCreate = false
-                                    onDone()
-                                }.onFailure {
-                                    saving = false
-                                    actionError = "Не удалось создать плейлист"
-                                }
-                            }
-                        }
-                    },
-                ) {
-                    if (saving) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text("Создать")
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !saving, onClick = { showCreate = false }) { Text("Отмена") }
-            },
-        )
     }
 }
 

@@ -6,6 +6,8 @@ import org.dueattendant149.kwhale.data.filterAndSortLibraryTracks
 import org.dueattendant149.kwhale.data.validateUploadSize
 import org.dueattendant149.kwhale.download.DownloadQueueStatus
 import org.dueattendant149.kwhale.download.DownloadQueueStore
+import org.dueattendant149.kwhale.download.normalizeServerOrigin
+import org.dueattendant149.kwhale.player.PlaybackCache
 import org.dueattendant149.kwhale.model.Track as UiTrack
 import org.dueattendant149.kwhale.network.model.AlbumRef
 import org.dueattendant149.kwhale.network.model.ArtistRef
@@ -158,6 +160,120 @@ class LibraryAndDownloadTest {
 
             cache.userScope = "u1"
             assertEquals("user-one-payload", cache.read("sample", String.serializer()))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `DownloadQueueStore deferred load never loses items on early read or enqueue`() {
+        val dir = createTempDirectory("kwhale-dlq-defer").toFile()
+        try {
+            val file = File(dir, "queue.json")
+            val seed = DownloadQueueStore(file)
+            seed.enqueueBatch(listOf(uiTrack("existing_1"), uiTrack("existing_2")))
+            seed.markDownloading("existing_1")
+
+            // Race 1: worker reads & recovers before hydrateAsync runs.
+            val workerView = DownloadQueueStore(file, deferLoad = true)
+            workerView.recoverInterrupted()
+            assertEquals(DownloadQueueStatus.QUEUED, workerView.nextPending()?.status)
+            assertEquals("existing_1", workerView.nextPending()?.remoteId)
+            assertEquals(2, workerView.pendingCount())
+
+            // Race 2: enqueueBatch runs before hydrateAsync completes.
+            val enqueueView = DownloadQueueStore(file, deferLoad = true)
+            assertEquals(1, enqueueView.enqueueBatch(listOf(uiTrack("new_3"))))
+            val reloaded = DownloadQueueStore(file)
+            assertEquals(
+                setOf("existing_1", "existing_2", "new_3"),
+                reloaded.all().map { it.remoteId }.toSet(),
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `DownloadQueueStore and PlaybackCache isolate origins and migrate legacy entries`() {
+        assertEquals("https://music.example.com", normalizeServerOrigin("HTTPS://MUSIC.EXAMPLE.COM:443/v1"))
+        assertEquals("http://127.0.0.1:8080", normalizeServerOrigin("http://127.0.0.1:8080/v1"))
+        assertEquals("http://example.org", normalizeServerOrigin("http://example.org:80/api"))
+
+        val keyA = PlaybackCache.cacheKey("12", "high", "https://a.example.com/v1")
+        val keyB = PlaybackCache.cacheKey("12", "high", "https://b.example.com/v1")
+        assertTrue(keyA != keyB)
+        assertTrue(PlaybackCache.matchesTrackKey(keyA, "12", "https___a_example_com"))
+        assertFalse(PlaybackCache.matchesTrackKey(keyA, "12", "https___b_example_com"))
+        assertFalse(PlaybackCache.matchesTrackKey(keyA, "1", "https___a_example_com"))
+
+        val dir = createTempDirectory("kwhale-dlq-origin").toFile()
+        try {
+            val file = File(dir, "queue.json")
+            val legacy = DownloadQueueStore(file)
+            legacy.enqueueBatch(listOf(uiTrack("123")))
+
+            // First bind migrates legacy null-origin entry to Server A without deleting it.
+            val scoped = DownloadQueueStore(file, deferLoad = true, initialOrigin = "https://a.example.com/v1")
+            assertEquals(1, scoped.pendingCount())
+            assertEquals("https://a.example.com", scoped.find("123")?.serverOrigin)
+
+            // Switching to Server B hides Server A's item and allows enqueueing Server B's track 123 independently.
+            scoped.setActiveOrigin("https://b.example.com/v1")
+            assertEquals(0, scoped.pendingCount())
+            assertEquals(1, scoped.enqueueBatch(listOf(uiTrack("123"))))
+            assertEquals("https://b.example.com", scoped.find("123")?.serverOrigin)
+
+            // Switching back to Server A still preserves Server A's entry.
+            scoped.setActiveOrigin("https://a.example.com/v1")
+            assertEquals(1, scoped.pendingCount())
+            assertEquals("https://a.example.com", scoped.find("123")?.serverOrigin)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `DownloadQueueStore pins quality and backs up corrupt queue file`() {
+        val dir = createTempDirectory("kwhale-dlq-quality").toFile()
+        try {
+            val file = File(dir, "queue.json")
+            val store = DownloadQueueStore(file)
+            assertEquals(1, store.enqueueBatch(listOf(uiTrack("q1")), quality = "original"))
+            val reloaded = DownloadQueueStore(file)
+            assertEquals("original", reloaded.find("q1")?.quality)
+
+            val corruptFile = File(dir, "corrupt.json")
+            corruptFile.writeText("{not valid json")
+            val recovered = DownloadQueueStore(corruptFile)
+            assertTrue(recovered.all().isEmpty())
+            assertTrue(recovered.storageError.value != null)
+            val backups = dir.listFiles()?.filter { it.name.startsWith("corrupt.json.corrupt.") }.orEmpty()
+            assertEquals(1, backups.size)
+            assertEquals("{not valid json", backups.first().readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `ContentCache stale async write cannot resurrect invalidated or cleared key`() = kotlinx.coroutines.test.runTest {
+        val dir = createTempDirectory("kwhale-cache-race").toFile()
+        try {
+            val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+            val cache = ContentCache(dir, writeDispatcher = dispatcher)
+            cache.userScope = "u1"
+            cache.write("item", String.serializer(), "old-value")
+            cache.invalidate("item")
+            testScheduler.advanceUntilIdle()
+            assertNull(cache.read("item", String.serializer()))
+            assertFalse(File(dir, "u1__item.json").exists())
+
+            cache.write("item", String.serializer(), "before-clear")
+            cache.clearAll()
+            testScheduler.advanceUntilIdle()
+            assertNull(cache.read("item", String.serializer()))
+            assertFalse(File(dir, "u1__item.json").exists())
         } finally {
             dir.deleteRecursively()
         }

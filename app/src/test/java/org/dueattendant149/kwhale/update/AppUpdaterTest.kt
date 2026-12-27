@@ -84,4 +84,53 @@ class AppUpdaterTest {
         u.dismiss()
         assertEquals(AppUpdater.State.Idle, u.state.value)
     }
+
+    @Test
+    fun isBelowMinClientVersionComparesSemverCorrectly() {
+        assertTrue(AppUpdater.isBelowMinClientVersion("0.1.30", "0.1.31"))
+        assertTrue(AppUpdater.isBelowMinClientVersion("0.1.9", "0.1.10"))
+        assertTrue(AppUpdater.isBelowMinClientVersion("0.9.9", "1.0.0"))
+        assertTrue(AppUpdater.isBelowMinClientVersion("0.1", "0.1.1"))
+        assertEquals(false, AppUpdater.isBelowMinClientVersion("0.1.31", "0.1.31"))
+        assertEquals(false, AppUpdater.isBelowMinClientVersion("0.2.0", "0.1.99"))
+        assertEquals(false, AppUpdater.isBelowMinClientVersion("0.1.31-beta1", "0.1.31"))
+    }
+
+    @Test
+    fun verifyDownloadedApkChecksSizeAndSha256AndDeletesBadFile() {
+        val dir = kotlin.io.path.createTempDirectory("kwhale-apk-verify").toFile()
+        try {
+            val payload = "valid-apk-bytes".toByteArray()
+            val good = java.io.File(dir, "good.apk").apply { writeBytes(payload) }
+            val goodSha = AppUpdater.sha256Hex(good)
+
+            AppUpdater.verifyDownloadedApk(
+                good,
+                AppRelease(versionCode = 42, sizeBytes = payload.size.toLong(), sha256 = goodSha.uppercase()),
+            )
+            assertTrue(good.exists())
+
+            val badSize = java.io.File(dir, "bad-size.apk").apply { writeBytes(payload) }
+            val sizeErr = runCatching {
+                AppUpdater.verifyDownloadedApk(
+                    badSize,
+                    AppRelease(versionCode = 42, sizeBytes = payload.size.toLong() + 10L),
+                )
+            }.exceptionOrNull()
+            assertTrue(sizeErr is IllegalStateException)
+            assertEquals(false, badSize.exists())
+
+            val badSha = java.io.File(dir, "bad-sha.apk").apply { writeBytes(payload) }
+            val shaErr = runCatching {
+                AppUpdater.verifyDownloadedApk(
+                    badSha,
+                    AppRelease(versionCode = 42, sizeBytes = payload.size.toLong(), sha256 = "0000"),
+                )
+            }.exceptionOrNull()
+            assertTrue(shaErr is IllegalStateException)
+            assertEquals(false, badSha.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

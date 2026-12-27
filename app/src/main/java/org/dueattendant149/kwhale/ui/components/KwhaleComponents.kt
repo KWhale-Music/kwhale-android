@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,15 +43,24 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,6 +76,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -85,11 +96,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
+import org.dueattendant149.kwhale.ui.player.EqualizerIndicator
+import org.dueattendant149.kwhale.ui.player.FastStackBlurTransformation
 import org.dueattendant149.kwhale.design.KwhaleCoverPalette
 import org.dueattendant149.kwhale.design.KwhaleMotion
 import org.dueattendant149.kwhale.design.KwhalePlural
@@ -184,6 +198,18 @@ fun Playlist.coverSeed(): String = title
 
 fun Artist.coverSeed(): String = name
 
+/** Checks Android developer/accessibility setting to disable non-essential infinite animations. */
+@Composable
+fun rememberWindowWidthDp(): Int {
+    val containerWidthPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    return if (containerWidthPx > 0) {
+        with(density) { containerWidthPx.toDp().value.toInt() }
+    } else {
+        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    }
+}
+
 @Composable
 private fun isDarkTheme(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
@@ -218,16 +244,25 @@ fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
  *  2. no artwork        -> brand gradient + first letter of [seed];
  *  3. loading           -> plate only, so the grid never jumps.
  */
+/** M3 Expressive grouped card corner geometry (`20dp` outer, `4dp` inner). */
+fun groupedItemShape(index: Int, count: Int): RoundedCornerShape = when {
+    count <= 1 -> RoundedCornerShape(20.dp)
+    index <= 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+    index >= count - 1 -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+    else -> RoundedCornerShape(4.dp)
+}
+
 @Composable
 fun CoverArt(
     imageUrl: String?,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(8.dp),
+    shape: Shape = MaterialTheme.shapes.small,
     iconSize: Int = 20,
     seed: String = "",
     showInitial: Boolean = true,
     titleText: String? = null,
     contentDescription: String? = null,
+    decodeSizeDp: Dp? = null,
 ) {
     val dark = isDarkTheme()
     val onGradient = remember(seed, dark) { KwhaleCoverPalette.onGradient(seed, dark) }
@@ -253,46 +288,16 @@ fun CoverArt(
                 modifier = Modifier.matchParentSize(),
             )
             if (showInitial && !titleText.isNullOrBlank()) {
-                BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
-                    val density = LocalDensity.current
-                    val measurer = rememberTextMeasurer()
-                    val style = MaterialTheme.typography.titleMedium.copy(
-                        color = onGradient,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                    )
-                    val maxTextWidth = (maxWidth - 20.dp).coerceAtLeast(1.dp)
-                    val maxTextHeight = (maxHeight - 16.dp).coerceAtLeast(1.dp)
-                    val fontSize = remember(titleText, maxTextWidth, maxTextHeight) {
-                        var chosen = 9f
-                        for (size in listOf(24f, 20f, 17f, 15f, 13f, 11f, 9f)) {
-                            val measured = measurer.measure(
-                                AnnotatedString(titleText),
-                                style.copy(fontSize = size.sp),
-                                constraints = Constraints(
-                                    maxWidth = with(density) { maxTextWidth.roundToPx() },
-                                    maxHeight = with(density) { maxTextHeight.roundToPx() },
-                                ),
-                                maxLines = 4,
-                            )
-                            if (!measured.hasVisualOverflow) {
-                                chosen = size
-                                break
-                            }
-                        }
-                        chosen
-                    }
-                    Text(
-                        text = titleText,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                        color = onGradient,
-                        fontSize = fontSize.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = titleText,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    color = onGradient,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
@@ -300,6 +305,13 @@ fun CoverArt(
             FallbackCover()
         } else {
             val context = androidx.compose.ui.platform.LocalContext.current
+            val density = LocalDensity.current
+            val targetDp = decodeSizeDp ?: when {
+                iconSize <= 22 -> 72.dp
+                iconSize <= 32 -> 160.dp
+                else -> 360.dp
+            }
+            val decodePx = remember(targetDp, density) { with(density) { targetDp.roundToPx().coerceAtLeast(48) } }
             val effectiveUrl = remember(imageUrl, iconSize) {
                 if (iconSize <= 48 && imageUrl.contains("/images/") && imageUrl.contains("size=lg")) {
                     imageUrl.replace("size=lg", "size=sm")
@@ -314,9 +326,12 @@ fun CoverArt(
                     null
                 }
             }
-            val request = remember(effectiveUrl, smPlaceholderKey) {
+            val request = remember(effectiveUrl, smPlaceholderKey, decodePx) {
                 ImageRequest.Builder(context)
                     .data(effectiveUrl)
+                    .size(decodePx)
+                    .precision(Precision.INEXACT)
+                    .allowRgb565(true)
                     .apply {
                         if (smPlaceholderKey != null) {
                             placeholderMemoryCacheKey(smPlaceholderKey)
@@ -326,11 +341,30 @@ fun CoverArt(
                     .build()
             }
             var imageFailed by remember(effectiveUrl) { androidx.compose.runtime.mutableStateOf(false) }
+            var retryAttempt by remember(effectiveUrl) { androidx.compose.runtime.mutableIntStateOf(0) }
+            LaunchedEffect(imageFailed, retryAttempt, effectiveUrl) {
+                if (imageFailed && retryAttempt < 2) {
+                    val waitMs = if (retryAttempt == 0) 4_000L else 12_000L
+                    kotlinx.coroutines.delay(waitMs)
+                    retryAttempt += 1
+                    imageFailed = false
+                }
+            }
+            val retryRequest = remember(request, retryAttempt) {
+                if (retryAttempt == 0) {
+                    request
+                } else {
+                    request.newBuilder()
+                        .setParameter("retry", retryAttempt, memoryCacheKey = null)
+                        .build()
+                }
+            }
             if (imageFailed) {
                 FallbackCover()
             } else {
+                FallbackCover()
                 AsyncImage(
-                    model = request,
+                    model = retryRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     onError = { imageFailed = true },
@@ -351,7 +385,7 @@ fun CoverArt(
 @Composable
 fun ShimmerBox(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(8.dp),
+    shape: Shape = MaterialTheme.shapes.small,
 ) {
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
     if (rememberReducedMotionEnabled()) {
@@ -393,15 +427,15 @@ fun TrackRowSkeleton(modifier: Modifier = Modifier, withNumber: Boolean = false)
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (withNumber) {
-            ShimmerBox(Modifier.width(26.dp).height(12.dp), RoundedCornerShape(4.dp))
+            ShimmerBox(Modifier.width(26.dp).height(12.dp), MaterialTheme.shapes.extraSmall)
             Spacer(Modifier.width(KwhaleSpacing.xs))
         }
-        ShimmerBox(Modifier.size(KwhaleSpacing.cover), RoundedCornerShape(10.dp))
+        ShimmerBox(Modifier.size(KwhaleSpacing.cover), RoundedCornerShape(12.dp))
         Spacer(Modifier.width(KwhaleSpacing.sm))
         Column(Modifier.weight(1f)) {
-            ShimmerBox(Modifier.fillMaxWidth(0.62f).height(14.dp), RoundedCornerShape(4.dp))
+            ShimmerBox(Modifier.fillMaxWidth(0.62f).height(14.dp), MaterialTheme.shapes.extraSmall)
             Spacer(Modifier.height(6.dp))
-            ShimmerBox(Modifier.fillMaxWidth(0.38f).height(11.dp), RoundedCornerShape(4.dp))
+            ShimmerBox(Modifier.fillMaxWidth(0.38f).height(11.dp), MaterialTheme.shapes.extraSmall)
         }
     }
 }
@@ -415,16 +449,80 @@ fun CardCarouselSkeleton(modifier: Modifier = Modifier, cardWidth: Int = 140, co
     ) {
         repeat(count) {
             Column(Modifier.width(cardWidth.dp)) {
-                ShimmerBox(Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(10.dp))
+                ShimmerBox(Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(16.dp))
                 Spacer(Modifier.height(KwhaleSpacing.xs))
-                ShimmerBox(Modifier.fillMaxWidth(0.8f).height(12.dp), RoundedCornerShape(4.dp))
+                ShimmerBox(Modifier.fillMaxWidth(0.8f).height(12.dp), MaterialTheme.shapes.extraSmall)
                 Spacer(Modifier.height(5.dp))
-                ShimmerBox(Modifier.fillMaxWidth(0.55f).height(10.dp), RoundedCornerShape(4.dp))
+                ShimmerBox(Modifier.fillMaxWidth(0.55f).height(10.dp), MaterialTheme.shapes.extraSmall)
             }
         }
     }
 }
 
+/**
+ * Pull-to-refresh wrapper using Material 3 Expressive [PullToRefreshDefaults.LoadingIndicator].
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun KwhalePullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        state = state,
+        modifier = modifier,
+        indicator = {
+            PullToRefreshDefaults.LoadingIndicator(
+                state = state,
+                isRefreshing = isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
+        content = content,
+    )
+}
+
+/**
+ * Straight thick rounded-cap Material 3 Expressive linear progress bar (no wavy lines).
+ */
+@Composable
+fun KwhaleLinearProgress(
+    modifier: Modifier = Modifier,
+    progress: (() -> Float)? = null,
+    color: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+) {
+    if (progress != null) {
+        LinearProgressIndicator(
+            progress = { progress().coerceIn(0f, 1f) },
+            modifier = modifier
+                .fillMaxWidth()
+                .height(6.dp),
+            color = color,
+            trackColor = trackColor,
+            strokeCap = StrokeCap.Round,
+            drawStopIndicator = {},
+            gapSize = 0.dp,
+        )
+    } else {
+        LinearProgressIndicator(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(6.dp),
+            color = color,
+            trackColor = trackColor,
+            strokeCap = StrokeCap.Round,
+            gapSize = 0.dp,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SectionHeader(
     title: String,
@@ -441,7 +539,9 @@ fun SectionHeader(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineSmallEmphasized.copy(
+                letterSpacing = (-0.3).sp,
+            ),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
             maxLines = 1,
@@ -449,7 +549,11 @@ fun SectionHeader(
         )
         if (action != null && onAction != null) {
             TextButton(onClick = onAction) {
-                Text(action, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    action,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }
@@ -474,111 +578,160 @@ fun TrackRow(
     number: Int? = null,
     showCover: Boolean = true,
     isCurrent: Boolean = false,
+    isPlaying: Boolean = false,
+    showLikeButton: Boolean = true,
+    groupedShape: Shape? = null,
     onArtistClick: (() -> Unit)? = null,
 ) {
     val titleColor = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     val interaction = remember { MutableInteractionSource() }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                onClick = onClick,
-            )
-            .semantics(mergeDescendants = true) {}
-            .padding(vertical = KwhaleSpacing.xxs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (number != null) {
-            Text(
-                text = number.toString(),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (isCurrent) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(26.dp),
-            )
-        }
-        if (showCover) {
-            CoverArt(
-                imageUrl = track.imageUrl(api, size = "sm"),
-                modifier = Modifier.size(KwhaleSpacing.cover),
-                shape = RoundedCornerShape(10.dp),
-                iconSize = 20,
-                seed = track.coverSeed(),
-            )
-            Spacer(Modifier.width(KwhaleSpacing.sm))
-        }
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+    val rowContent: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
                 )
-                if (track.explicit) {
-                    Spacer(Modifier.width(6.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shape = RoundedCornerShape(4.dp),
-                    ) {
+                .semantics(mergeDescendants = true) {}
+                .padding(
+                    start = if (groupedShape != null) 12.dp else 0.dp,
+                    end = if (groupedShape != null) 4.dp else 0.dp,
+                    top = 8.dp,
+                    bottom = 8.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (number != null) {
+                Box(modifier = Modifier.width(28.dp), contentAlignment = Alignment.Center) {
+                    if (isCurrent && isPlaying) {
+                        EqualizerIndicator(color = MaterialTheme.colorScheme.primary, bars = 2)
+                    } else {
                         Text(
-                            text = "E",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = number.toString(),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = if (isCurrent) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            if (showCover) {
+                CoverArt(
+                    imageUrl = track.imageUrl(api, size = "sm"),
+                    modifier = Modifier.size(KwhaleSpacing.cover),
+                    shape = RoundedCornerShape(12.dp),
+                    iconSize = 20,
+                    decodeSizeDp = 72.dp,
+                    seed = track.coverSeed(),
+                )
+                Spacer(Modifier.width(KwhaleSpacing.sm))
+            }
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.sp,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                        ),
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (track.explicit) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shape = MaterialTheme.shapes.extraSmall,
+                        ) {
+                            Text(
+                                text = "E",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    .semantics { contentDescription = "Ненормативная лексика" },
+                            )
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = track.artistLine(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (onArtistClick != null) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (onArtistClick != null) {
+                            Modifier
+                                .weight(1f, fill = false)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = LocalIndication.current,
+                                    onClickLabel = "Открыть исполнителя",
+                                    onClick = onArtistClick,
+                                )
+                        } else {
+                            Modifier.weight(1f, fill = false)
+                        },
+                    )
+                    if (track.durationMs > 0) {
+                        Text(
+                            text = " · ${formatDuration(track.durationMs)}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                .semantics { contentDescription = "Ненормативная лексика" },
+                            maxLines = 1,
                         )
                     }
                 }
             }
-            // The artist line is its own tap target: tapping the artist under a
-            // song must open the ARTIST page, not play / open the single.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = track.artistLine(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (onArtistClick != null) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (onArtistClick != null) {
-                        Modifier
-                            .weight(1f, fill = false)
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = LocalIndication.current,
-                                onClickLabel = "Открыть исполнителя",
-                                onClick = onArtistClick,
-                            )
-                    } else {
-                        Modifier.weight(1f, fill = false)
-                    },
+            if (isCurrent && isPlaying && number == null) {
+                EqualizerIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 6.dp),
                 )
-                if (track.durationMs > 0) {
-                    Text(
-                        text = " · ${formatDuration(track.durationMs)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
+            }
+            if (showLikeButton) {
+                LikeIconButton(liked = liked, onClick = onToggleLike)
+            }
+            IconButton(onClick = onOverflow) {
+                Icon(
+                    imageVector = Icons.Outlined.MoreVert,
+                    contentDescription = "Ещё",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
-        LikeIconButton(liked = liked, onClick = onToggleLike)
-        IconButton(onClick = onOverflow) {
-            Icon(
-                imageVector = Icons.Outlined.MoreVert,
-                contentDescription = "Ещё",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    }
+
+    if (groupedShape != null) {
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 1.dp),
+            shape = groupedShape,
+            color = if (isCurrent) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        ) {
+            rowContent()
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium),
+        ) {
+            rowContent()
         }
     }
 }
@@ -636,7 +789,6 @@ fun TrackTile(
     val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .pressScale(interaction)
             .width(132.dp)
             .combinedClickable(
                 interactionSource = interaction,
@@ -660,7 +812,7 @@ fun TrackTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(16.dp),
             iconSize = 28,
             seed = track.coverSeed(),
         )
@@ -681,7 +833,7 @@ fun TrackTile(
             overflow = TextOverflow.Ellipsis,
             modifier = if (onArtistClick != null) {
                 Modifier
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(MaterialTheme.shapes.extraSmall)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = LocalIndication.current,
@@ -735,7 +887,6 @@ fun AlbumCard(
     val sizeModifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(width.dp)
     Column(
         modifier = modifier
-            .pressScale(interaction)
             .then(sizeModifier)
             .clickable(
                 interactionSource = interaction,
@@ -747,8 +898,9 @@ fun AlbumCard(
             CoverArt(
                 imageUrl = coverUrl,
                 modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
                 iconSize = 28,
+                decodeSizeDp = 160.dp,
                 seed = seed.ifBlank { title },
                 titleText = coverTitle,
             )
@@ -786,7 +938,7 @@ fun AlbumCard(
             overflow = TextOverflow.Ellipsis,
             modifier = if (onArtistClick != null) {
                 Modifier
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(MaterialTheme.shapes.extraSmall)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = LocalIndication.current,
@@ -811,7 +963,6 @@ fun PlaylistCard(
     val sizeModifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(width.dp)
     Column(
         modifier = modifier
-            .pressScale(interaction)
             .then(sizeModifier)
             .clickable(
                 interactionSource = interaction,
@@ -824,8 +975,9 @@ fun PlaylistCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(16.dp),
             iconSize = 28,
+            decodeSizeDp = 160.dp,
             seed = playlist.coverSeed(),
             titleText = playlist.title,
         )
@@ -857,7 +1009,6 @@ fun ArtistCard(
     val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .pressScale(interaction)
             .width(size.dp)
             .clickable(
                 interactionSource = interaction,
@@ -896,7 +1047,7 @@ fun BannerCard(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onOpen),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
     ) {
         Box(
             modifier = Modifier
@@ -953,20 +1104,34 @@ fun BlurredCoverBackground(
     seed: String = "",
 ) {
     val dark = isDarkTheme()
-    val gradient = remember(seed, dark) { KwhaleCoverPalette.gradient(seed, dark) }
+    if (imageUrl.isNullOrBlank()) {
+        Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
+        return
+    }
     Box(modifier.fillMaxSize()) {
-        if (!imageUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = imageUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(24.dp),
-            )
-        } else {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(gradient)))
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val smallUrl = remember(imageUrl) {
+            if (imageUrl.contains("/images/") && imageUrl.contains("size=lg")) {
+                imageUrl.replace("size=lg", "size=sm")
+            } else {
+                imageUrl
+            }
         }
+        val request = remember(smallUrl) {
+            ImageRequest.Builder(context)
+                .data(smallUrl)
+                .size(64)
+                .precision(Precision.INEXACT)
+                .transformations(FastStackBlurTransformation(radius = 6, passes = 2))
+                .crossfade(false)
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
         Box(
             Modifier
                 .fillMaxSize()
@@ -997,15 +1162,15 @@ fun EmptyState(
         verticalArrangement = Arrangement.Center,
     ) {
         Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
         ) {
-            Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(88.dp), contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                    modifier = Modifier.size(42.dp),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(40.dp),
                 )
             }
         }
@@ -1013,6 +1178,7 @@ fun EmptyState(
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
@@ -1025,13 +1191,13 @@ fun EmptyState(
         )
         if (action != null && onAction != null) {
             Spacer(Modifier.height(KwhaleSpacing.lg))
-            androidx.compose.material3.Button(onClick = onAction) {
+            Button(shape = CircleShape, onClick = onAction) {
                 Text(action)
             }
         }
         if (secondaryAction != null && onSecondaryAction != null) {
             Spacer(Modifier.height(KwhaleSpacing.xs))
-            OutlinedButton(onClick = onSecondaryAction) {
+            FilledTonalButton(shape = CircleShape, onClick = onSecondaryAction) {
                 Text(secondaryAction)
             }
         }
@@ -1052,7 +1218,7 @@ fun ErrorState(
         action = "Повторить",
         onAction = onRetry,
         modifier = modifier,
-        icon = Icons.Rounded.MusicNote,
+        icon = Icons.Rounded.WifiOff,
         secondaryAction = secondaryAction,
         onSecondaryAction = onSecondaryAction,
     )
@@ -1060,9 +1226,7 @@ fun ErrorState(
 
 @Composable
 fun LoadingState(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        androidx.compose.material3.CircularProgressIndicator()
-    }
+    org.dueattendant149.kwhale.design.KwhaleCenteredLoading(modifier = modifier)
 }
 
 data class ExpressiveSegment<T>(
@@ -1079,6 +1243,7 @@ data class ExpressiveSegment<T>(
  * (and 4.dp on press), while the active segment springs to a full 22.dp pill
  * on a tonal secondaryContainer surface.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun <T> ExpressiveConnectedGroup(
     options: List<ExpressiveSegment<T>>,
@@ -1089,10 +1254,21 @@ fun <T> ExpressiveConnectedGroup(
     equalWidth: Boolean = true,
 ) {
     if (options.isEmpty()) return
+    val reducedMotion = rememberReducedMotionEnabled()
+    val spatialSpec = if (reducedMotion) {
+        androidx.compose.animation.core.snap()
+    } else {
+        MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.Dp>()
+    }
+    val effectsSpec = if (reducedMotion) {
+        androidx.compose.animation.core.snap()
+    } else {
+        MaterialTheme.motionScheme.fastEffectsSpec<Color>()
+    }
     val outerRadius = if (compact) 18.dp else 22.dp
     val innerRestRadius = if (compact) 6.dp else 8.dp
     val innerPressedRadius = 4.dp
-    val height = if (compact) 38.dp else 44.dp
+    val height = if (compact) 40.dp else 48.dp
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -1114,7 +1290,7 @@ fun <T> ExpressiveConnectedGroup(
                     pressed && !isFirst -> innerPressedRadius
                     else -> baseStart
                 },
-                animationSpec = KwhaleMotion.springy(),
+                animationSpec = spatialSpec,
                 label = "exprStartRadius",
             )
             val targetEnd by animateDpAsState(
@@ -1123,7 +1299,7 @@ fun <T> ExpressiveConnectedGroup(
                     pressed && !isLast -> innerPressedRadius
                     else -> baseEnd
                 },
-                animationSpec = KwhaleMotion.springy(),
+                animationSpec = spatialSpec,
                 label = "exprEndRadius",
             )
             val containerColor by animateColorAsState(
@@ -1132,7 +1308,7 @@ fun <T> ExpressiveConnectedGroup(
                     pressed -> MaterialTheme.colorScheme.surfaceContainerHighest
                     else -> MaterialTheme.colorScheme.surfaceContainerHigh
                 },
-                animationSpec = tween(durationMillis = KwhaleMotion.durationFast),
+                animationSpec = effectsSpec,
                 label = "exprContainerColor",
             )
             val contentColor by animateColorAsState(
@@ -1141,7 +1317,7 @@ fun <T> ExpressiveConnectedGroup(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                animationSpec = tween(durationMillis = KwhaleMotion.durationFast),
+                animationSpec = effectsSpec,
                 label = "exprContentColor",
             )
 
@@ -1158,8 +1334,8 @@ fun <T> ExpressiveConnectedGroup(
                 color = containerColor,
                 contentColor = contentColor,
                 modifier = itemModifier
+                    .minimumInteractiveComponentSize()
                     .height(height)
-                    .pressScale(interaction)
                     .clip(shape)
                     .semantics {
                         role = Role.RadioButton

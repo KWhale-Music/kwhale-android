@@ -56,6 +56,14 @@ data class TrackInfo(
 )
 
 @Serializable
+data class TrackStreamLink(
+    val url: String,
+    val path: String,
+    val exp: Long,
+    val sig: String,
+)
+
+@Serializable
 data class Album(
     val id: String,
     val title: String,

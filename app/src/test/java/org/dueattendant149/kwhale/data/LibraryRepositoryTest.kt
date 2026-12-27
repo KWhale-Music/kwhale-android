@@ -318,4 +318,90 @@ class LibraryRepositoryTest {
         assertEquals(4, requestPaths().size)
         assertEquals(listOf("10", "11"), repo.state.value.tracks.map { it.id })
     }
+
+    @Test
+    fun `tryIncrementalHeadMerge rejects zero-delta tail reversal`() {
+        val existing = (1..150).map { apiTrack(it.toString()) }
+        val sameHeadPage1 = (1..100).map { apiTrack(it.toString()) }
+        val rejected = tryIncrementalHeadMerge(
+            existing = existing,
+            existingServerTotal = 150,
+            page1 = sameHeadPage1,
+            newServerTotal = 150,
+        )
+        assertNull(rejected)
+    }
+
+    @Test
+    fun `local mutation during sync prevents commitSnapshot from overwriting newer state`() = runBlocking {
+        val cachedTracks = listOf("10", "11").map { apiTrack(it) }
+        val store = InMemoryLibraryStore(
+            LibrarySnapshot(
+                tracks = cachedTracks,
+                totalTracks = 2,
+                syncedAtMs = fakeNowMs,
+                revision = "rev_1",
+                tracksRevision = "trk_1",
+                collectionsRevision = "col_1",
+                hasCompleteSync = true,
+            ),
+        )
+        val api = ApiFactory.createInMemory(
+            ApiConfig(baseUrl = baseUrl, clientVersion = "test", deviceId = "test"),
+        )
+        lateinit var repo: LibraryRepository
+        repo = LibraryRepository(
+            apiProvider = { api },
+            store = store,
+            scope = repoScope,
+            nowMs = { fakeNowMs },
+            checkCooldownMs = 5_000L,
+            onTracksReplaced = {
+                // Simulate a local like happening mid-sync before commitSnapshot runs.
+                repo.onTrackLiked(apiTrack("999", liked = true), "999", liked = true)
+            },
+        )
+        fakeNowMs += 20_000L
+
+        enqueue(
+            """{"revision":"rev_2","tracksRevision":"trk_2","collectionsRevision":"col_1","totalTracks":2,"playlistCount":0,"albumCount":0,"replacedTracks":[{"trackId":"10","replacedAt":"2026-12-22T21:00:00Z"}]}""",
+        )
+        enqueue("""{"items":[${trackJson("10")},${trackJson("11")}],"nextCursor":null,"total":2}""")
+
+        val res = repo.ensureSynced(force = false)
+        assertTrue(res.isSuccess)
+        assertTrue(repo.state.value.tracks.any { it.id == "999" })
+        assertTrue(repo.state.value.tracksStale)
+        assertEquals(0L, repo.state.value.lastCheckedAtMs)
+    }
+
+    @Test
+    fun `preloadFromDisk reloads when scopeKeyProvider changes`() = runBlocking {
+        var activeScope = "u1"
+        val snapshots = mutableMapOf<String, LibrarySnapshot>(
+            "u1" to LibrarySnapshot(tracks = listOf(apiTrack("1")), totalTracks = 1, hasCompleteSync = true),
+            "u2" to LibrarySnapshot(tracks = listOf(apiTrack("2")), totalTracks = 1, hasCompleteSync = true),
+        )
+        val store = object : LibraryCacheStore {
+            override fun readSnapshot(): LibrarySnapshot? = snapshots[activeScope]
+            override fun writeSnapshot(snapshot: LibrarySnapshot) {
+                snapshots[activeScope] = snapshot
+            }
+        }
+        val api = ApiFactory.createInMemory(
+            ApiConfig(baseUrl = baseUrl, clientVersion = "test", deviceId = "test"),
+        )
+        val repo = LibraryRepository(
+            apiProvider = { api },
+            store = store,
+            scope = repoScope,
+            scopeKeyProvider = { activeScope },
+        )
+        repo.preloadFromDisk()
+        assertEquals(listOf("1"), repo.state.value.tracks.map { it.id })
+
+        activeScope = "u2"
+        repo.preloadFromDisk()
+        assertEquals(listOf("2"), repo.state.value.tracks.map { it.id })
+    }
 }

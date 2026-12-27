@@ -28,6 +28,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,10 +49,12 @@ class Media3Player(
     private val context: Context,
     private val scope: CoroutineScope,
     private val downloads: DownloadStore,
-    private val events: EventTracker,
+    private val eventsProvider: () -> EventTracker,
     private val settings: SettingsStore,
     private val apiProvider: () -> org.dueattendant149.kwhale.network.KwhaleApi? = { null },
 ) {
+
+    private val events: EventTracker get() = eventsProvider()
 
     private val sessionToken = SessionToken(
         context,
@@ -104,6 +110,9 @@ class Media3Player(
         ),
     )
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
+
+    private val _position = MutableStateFlow(PlaybackPosition())
+    val position: StateFlow<PlaybackPosition> = _position.asStateFlow()
 
     private val _playbackError = MutableStateFlow<String?>(null)
     val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
@@ -242,7 +251,7 @@ class Media3Player(
                     if (!cacheKey.isNullOrBlank()) {
                         pc.removeKey(cacheKey)
                     } else if (!rid.isNullOrBlank()) {
-                        pc.removeKey(PlaybackCache.cacheKey(rid, targetStreamQuality()))
+                        pc.removeKey(PlaybackCache.cacheKey(rid, targetStreamQuality(), apiProvider()?.config?.baseUrl))
                     }
                 }
                 Log.i("KWhale", "recovery step 2 (evict cache + bypass) for $key ($reason)")
@@ -262,7 +271,7 @@ class Media3Player(
                 if (!rid.isNullOrBlank() && !originalUrl.isNullOrBlank() && idx in 0 until ctrl.mediaItemCount) {
                     errorRecoveryStep = 3
                     Log.i("KWhale", "recovery step 3 (fallback original) for $key ($reason)")
-                    val origKey = PlaybackCache.cacheKey(rid, "original")
+                    val origKey = PlaybackCache.cacheKey(rid, "original", apiProvider()?.config?.baseUrl)
                     val fallbackItem = buildMediaItem(track, originalUrl, origKey)
                     requestEdgeBypassOnRetry()
                     playRequestedAt = SystemClock.elapsedRealtime()
@@ -282,7 +291,22 @@ class Media3Player(
     }
 
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) = publish()
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(
+                    Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                    Player.EVENT_IS_PLAYING_CHANGED,
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_REPEAT_MODE_CHANGED,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                    Player.EVENT_PLAYER_ERROR,
+                    Player.EVENT_POSITION_DISCONTINUITY,
+                )
+            ) {
+                publish()
+            }
+        }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
             if (shuffleModeEnabled) {
@@ -413,9 +437,17 @@ class Media3Player(
         attachControllerListener(controllerFuture, attempt = 0)
 
         scope.launch {
-            while (isActive) {
-                publish()
-                delay(250)
+            combine(
+                _state.map { it.isPlaying }.distinctUntilChanged(),
+                _position.subscriptionCount.map { it > 0 }.distinctUntilChanged(),
+            ) { isPlaying, hasSubscribers ->
+                isPlaying && hasSubscribers
+            }.distinctUntilChanged().collectLatest { shouldTick ->
+                if (!shouldTick) return@collectLatest
+                while (isActive) {
+                    publishPosition()
+                    delay(250)
+                }
             }
         }
     }
@@ -510,6 +542,10 @@ class Media3Player(
                 repeatMode = desiredRepeatMode,
                 durationMs = plannedTracks[safeIndex].durationSec * 1000L,
             )
+            _position.value = PlaybackPosition(
+                positionMs = 0L,
+                durationMs = plannedTracks[safeIndex].durationSec * 1000L,
+            )
             if (settings.autoOpenPlayerOnPlay) {
                 _autoOpenRequests.tryEmit(Unit)
             }
@@ -582,13 +618,23 @@ class Media3Player(
             playQueue(listOf(track), 0, surface, mixId)
             return
         }
-        val liveIdx = current.currentMediaItemIndex
-        if (liveIdx in planner.tracks.indices) {
-            planner.onIndexChanged(liveIdx)
+        val wasBuilding = queueBuildJob?.isActive == true
+        queueEpoch += 1L
+        queueBuildJob?.cancel()
+        smartShuffleJob?.cancel()
+        if (!wasBuilding && current.mediaItemCount == planner.tracks.size) {
+            val liveIdx = current.currentMediaItemIndex
+            if (liveIdx in planner.tracks.indices) {
+                planner.onIndexChanged(liveIdx)
+            }
         }
         val insertIndex = planner.playNext(track)
         navigatedSinceQueueStart = true
-        current.addMediaItem(insertIndex, mediaItemFor(track, snapshotMediaContext()))
+        if (wasBuilding) {
+            rebuildControllerAroundCurrent(current)
+        } else {
+            current.addMediaItem(insertIndex, mediaItemFor(track, snapshotMediaContext()))
+        }
         publish()
     }
 
@@ -623,6 +669,10 @@ class Media3Player(
             currentMixId = mixId?.takeIf { it.isNotBlank() }
             events.setPlaybackContext(currentSurface, currentMixId)
         }
+        val wasBuilding = queueBuildJob?.isActive == true
+        queueEpoch += 1L
+        queueBuildJob?.cancel()
+        smartShuffleJob?.cancel()
         val wasEmpty = planner.isEmpty
         val appended = planner.addQueue(tracks)
         if (appended.isEmpty()) return
@@ -642,6 +692,8 @@ class Media3Player(
         if (wasEmpty) {
             pendingQueue = null
             applyPlannedQueueToController(current)
+        } else if (wasBuilding) {
+            rebuildControllerAroundCurrent(current)
         } else {
             val snap = snapshotMediaContext()
             addMediaItemsChunked(current, current.mediaItemCount, appended.map { mediaItemFor(it, snap) })
@@ -714,8 +766,9 @@ class Media3Player(
         val target = positionMs.coerceIn(0L, duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
         current.seekTo(target)
         // Optimistically update exposed position immediately so UI sliders do
-        // not snap back to the stale tick before the next 1s telemetry poll.
-        _state.value = _state.value.copy(positionMs = target)
+        // not snap back to the stale tick before the next poll.
+        lastKnownPositionMs = target
+        _position.value = PlaybackPosition(positionMs = target, durationMs = duration)
         queue.getOrNull(current.currentMediaItemIndex)?.let {
             events.seek(it, currentSurface, target, currentMixId)
         }
@@ -746,27 +799,48 @@ class Media3Player(
             stop()
             return
         }
+        val wasBuilding = queueBuildJob?.isActive == true
+        val prevCurIdx = if (wasBuilding) planner.currentIndex else current.currentMediaItemIndex
+        queueEpoch += 1L
+        queueBuildJob?.cancel()
+        smartShuffleJob?.cancel()
         if (!planner.removeAt(index)) return
         navigatedSinceQueueStart = true
         if (completedForIdx == index) completedForIdx = -1
         else if (index < completedForIdx) completedForIdx -= 1
         if (finalizedForIdx == index) finalizedForIdx = -1
         else if (index < finalizedForIdx) finalizedForIdx -= 1
-        current.removeMediaItem(index)
-        lastIndex = current.currentMediaItemIndex.coerceIn(0, queue.lastIndex)
-        planner.onIndexChanged(lastIndex)
+        if (wasBuilding) {
+            if (index == prevCurIdx) {
+                applyPlannedQueueToController(current)
+            } else {
+                rebuildControllerAroundCurrent(current)
+            }
+        } else {
+            current.removeMediaItem(index)
+            lastIndex = current.currentMediaItemIndex.coerceIn(0, queue.lastIndex)
+            planner.onIndexChanged(lastIndex)
+        }
         publish()
     }
 
     fun moveInQueue(fromIndex: Int, toIndex: Int) {
         val current = controller ?: return
+        val wasBuilding = queueBuildJob?.isActive == true
+        queueEpoch += 1L
+        queueBuildJob?.cancel()
+        smartShuffleJob?.cancel()
         if (!planner.move(fromIndex, toIndex)) return
         navigatedSinceQueueStart = true
         completedForIdx = remapMovedIndex(completedForIdx, fromIndex, toIndex)
         finalizedForIdx = remapMovedIndex(finalizedForIdx, fromIndex, toIndex)
-        current.moveMediaItem(fromIndex, toIndex)
-        lastIndex = current.currentMediaItemIndex.coerceIn(0, queue.lastIndex)
-        planner.onIndexChanged(lastIndex)
+        if (wasBuilding) {
+            rebuildControllerAroundCurrent(current)
+        } else {
+            current.moveMediaItem(fromIndex, toIndex)
+            lastIndex = current.currentMediaItemIndex.coerceIn(0, queue.lastIndex)
+            planner.onIndexChanged(lastIndex)
+        }
         publish()
     }
 
@@ -777,7 +851,11 @@ class Media3Player(
 
     fun setShuffleEnabled(enabled: Boolean) {
         val current = controller
-        if (current != null && !planner.isEmpty) {
+        val wasBuilding = queueBuildJob?.isActive == true
+        queueEpoch += 1L
+        queueBuildJob?.cancel()
+        smartShuffleJob?.cancel()
+        if (current != null && !planner.isEmpty && !wasBuilding && current.mediaItemCount == planner.tracks.size) {
             val liveIdx = current.currentMediaItemIndex
             if (liveIdx in planner.tracks.indices) planner.onIndexChanged(liveIdx)
         }
@@ -792,13 +870,43 @@ class Media3Player(
                 prebuiltAfter = patch.afterCurrent.map { mediaItemFor(it, snap) },
                 prebuiltBefore = patch.beforeCurrent.map { mediaItemFor(it, snap) },
             )
+        } else if (current != null && wasBuilding) {
+            rebuildControllerAroundCurrent(current)
         }
         if (enabled && settings.smartShuffleEnabled) {
             requestServerSmartShuffle(fromAutoStart = false)
-        } else {
-            smartShuffleJob?.cancel()
         }
         publish()
+    }
+
+    private fun rebuildControllerAroundCurrent(current: MediaController) {
+        val tracks = planner.tracks
+        val curIdx = planner.currentIndex
+        if (tracks.isEmpty() || curIdx !in tracks.indices) return
+        val before = if (curIdx > 0) tracks.subList(0, curIdx) else emptyList()
+        val after = if (curIdx + 1 < tracks.size) tracks.subList(curIdx + 1, tracks.size) else emptyList()
+        val snap = snapshotMediaContext()
+        val expectedEpoch = queueEpoch
+        queueBuildJob = scope.launch {
+            val (beforeItems, afterItems) = withContext(Dispatchers.Default) {
+                before.map { mediaItemFor(it, snap) } to after.map { mediaItemFor(it, snap) }
+            }
+            if (queueEpoch != expectedEpoch) return@launch
+            val live = controller ?: return@launch
+            val oldIdx = live.currentMediaItemIndex.coerceIn(0, (live.mediaItemCount - 1).coerceAtLeast(0))
+            if (oldIdx + 1 < live.mediaItemCount) {
+                live.removeMediaItems(oldIdx + 1, live.mediaItemCount)
+            }
+            if (oldIdx > 0) {
+                live.removeMediaItems(0, oldIdx)
+            }
+            addMediaItemsChunked(live, 0, beforeItems)
+            addMediaItemsChunked(live, live.mediaItemCount, afterItems)
+            val newIdx = live.currentMediaItemIndex.coerceIn(0, planner.tracks.lastIndex.coerceAtLeast(0))
+            lastIndex = newIdx
+            planner.onIndexChanged(newIdx)
+            publish()
+        }
     }
 
     private fun requestServerSmartShuffle(fromAutoStart: Boolean = false) {
@@ -877,6 +985,7 @@ class Media3Player(
             shuffle = planner.shuffleEnabled,
             repeatMode = desiredRepeatMode,
         )
+        _position.value = PlaybackPosition()
     }
 
     fun release() {
@@ -887,6 +996,16 @@ class Media3Player(
         controller?.release()
         controller = null
         MediaController.releaseFuture(controllerFuture)
+    }
+
+    private fun publishPosition() {
+        val current = controller ?: return
+        val pos = current.currentPosition.coerceAtLeast(0L)
+        if (pos > 0L) lastKnownPositionMs = pos
+        val duration = current.duration.takeIf { it > 0L }
+            ?: _state.value.durationMs.takeIf { it > 0L }
+            ?: 0L
+        _position.value = PlaybackPosition(positionMs = pos, durationMs = duration)
     }
 
     private fun publish() {
@@ -904,25 +1023,26 @@ class Media3Player(
                         repeatMode = desiredRepeatMode,
                     )
                 }
+                _position.value = PlaybackPosition()
                 return
             }
-            // Service has items but local planner is empty (cold start / reconnect):
-            // mirror real player state so `current` and `isPlaying` are never wiped out.
-            val rid = remoteIdFromMediaItem(current.currentMediaItem)
-            val liked = rid?.let { appReactionsIsLikedFallback(it) } ?: false
-            val fallback = fallbackTrackFromMediaItem(current.currentMediaItem, current.duration, liked)
-            val singleQ = listOfNotNull(fallback)
-            if (singleQ.isNotEmpty()) {
-                _state.value = PlaybackState(
-                    queue = singleQ,
-                    index = 0,
-                    isPlaying = current.isPlaying,
-                    isBuffering = current.playbackState == Player.STATE_BUFFERING,
-                    positionMs = current.currentPosition.coerceAtLeast(0L),
-                    shuffle = planner.shuffleEnabled,
-                    repeatMode = desiredRepeatMode,
-                    durationMs = current.duration.takeIf { it > 0L } ?: (singleQ.first().durationSec * 1000L),
-                )
+            // Service has items but local planner is empty (cold start / widget restore / reconnect):
+            // reconstruct the full queue directly from MediaController so QueueSheet sees everything.
+            val count = current.mediaItemCount
+            val curIdx = current.currentMediaItemIndex.coerceIn(0, (count - 1).coerceAtLeast(0))
+            val restored = ArrayList<Track>(count)
+            for (i in 0 until count) {
+                val item = current.getMediaItemAt(i)
+                val rid = remoteIdFromMediaItem(item)
+                val liked = rid?.let { appReactionsIsLikedFallback(it) } ?: false
+                val dur = if (i == curIdx) current.duration else 0L
+                fallbackTrackFromMediaItem(item, dur, liked)?.let(restored::add)
+            }
+            if (restored.isNotEmpty()) {
+                val safeIdx = curIdx.coerceIn(0, restored.lastIndex)
+                planner.restoreQueue(restored, safeIdx)
+                lastIndex = safeIdx
+            } else {
                 return
             }
         }
@@ -939,11 +1059,11 @@ class Media3Player(
             index = safeIdx,
             isPlaying = current.isPlaying,
             isBuffering = current.playbackState == Player.STATE_BUFFERING,
-            positionMs = pos,
             shuffle = planner.shuffleEnabled,
             repeatMode = desiredRepeatMode,
             durationMs = duration,
         )
+        _position.value = PlaybackPosition(positionMs = pos, durationMs = duration)
     }
 
     private fun appReactionsIsLikedFallback(remoteId: String): Boolean =
@@ -1112,9 +1232,7 @@ class Media3Player(
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val net = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
     private fun isOnlineNetwork(): Boolean {
@@ -1145,6 +1263,7 @@ class Media3Player(
     private fun resolveUriAndCacheKey(track: Track, snap: MediaBuildSnapshot): Pair<Uri, String> {
         val rid = track.remoteId
         val desired = snap.desiredQuality
+        val origin = snap.api?.config?.baseUrl
         val fallbackStreamUrl = rid?.let { snap.api?.streamUrl(it, desired) }
             ?: track.streamUrl.orEmpty()
 
@@ -1157,12 +1276,12 @@ class Media3Player(
                     val mismatch = d.durationSec > 40 && track.durationSec > 40 &&
                         kotlin.math.abs(d.durationSec - track.durationSec) > 30
                     if (!mismatch && d.file().exists()) {
-                        return d.uri() to PlaybackCache.cacheKey(id, "local")
+                        return d.uri() to PlaybackCache.cacheKey(id, "local", origin)
                     }
                 }
             }
             downloads.localUriFor(track.streamUrl)?.let { uri ->
-                return uri to PlaybackCache.cacheKey(rid ?: track.id.toString(), "local")
+                return uri to PlaybackCache.cacheKey(rid ?: track.id.toString(), "local", origin)
             }
         }
 
@@ -1172,7 +1291,7 @@ class Media3Player(
             val desiredIdx = rank.indexOf(desired).coerceAtLeast(0)
             val preferred = if (snap.online) rank.subList(0, desiredIdx + 1) else rank
             for (q in preferred) {
-                val key = PlaybackCache.cacheKey(rid, q)
+                val key = PlaybackCache.cacheKey(rid, q, origin)
                 if (key in snap.cacheKeys && snap.cache.isFullyCached(key)) {
                     val url = snap.api?.streamUrl(rid, q) ?: fallbackStreamUrl
                     return Uri.parse(url) to key
@@ -1180,7 +1299,7 @@ class Media3Player(
             }
         }
 
-        val key = PlaybackCache.cacheKey(rid ?: track.id.toString(), desired)
+        val key = PlaybackCache.cacheKey(rid ?: track.id.toString(), desired, origin)
         return Uri.parse(fallbackStreamUrl) to key
     }
 

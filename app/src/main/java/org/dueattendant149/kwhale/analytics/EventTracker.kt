@@ -11,6 +11,7 @@ import org.dueattendant149.kwhale.model.Track
 import org.dueattendant149.kwhale.network.KwhaleApi
 import org.dueattendant149.kwhale.network.model.Event
 import org.dueattendant149.kwhale.network.model.EventContext
+import org.dueattendant149.kwhale.util.suspendRunCatching
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -27,11 +28,15 @@ class EventTracker(
     private val api: KwhaleApi,
     private val scope: CoroutineScope,
     private val storageDir: File? = null,
+    private val batchSizeProvider: () -> Int = { DEFAULT_SEND_BATCH_SIZE },
 ) {
     private val pending = CopyOnWriteArrayList<Event>()
     private val flushing = AtomicBoolean(false)
+    private val diskLock = Any()
     private var flushDebounceJob: Job? = null
+    private var retryJob: Job? = null
     private var diskSaveJob: Job? = null
+    private var consecutiveFailures = 0
     private val diskFile: File? = storageDir?.let { File(it, "pending_events.json") }
     private val json = Json {
         ignoreUnknownKeys = true
@@ -52,9 +57,13 @@ class EventTracker(
         private set
 
     init {
-        loadFromDisk()
-        if (pending.isNotEmpty()) {
-            flush()
+        if (diskFile != null) {
+            scope.launch(Dispatchers.IO) {
+                loadFromDisk()
+                if (pending.isNotEmpty()) {
+                    flush()
+                }
+            }
         }
     }
 
@@ -217,35 +226,98 @@ class EventTracker(
         }
     }
 
+    private fun scheduleRetry() {
+        retryJob?.cancel()
+        val shift = minOf(consecutiveFailures - 1, 4).coerceAtLeast(0)
+        val delayMs = minOf(BASE_RETRY_DELAY_MS * (1L shl shift), MAX_RETRY_DELAY_MS)
+        retryJob = scope.launch {
+            delay(delayMs)
+            flush()
+        }
+    }
+
+    fun close() {
+        flushDebounceJob?.cancel()
+        flushDebounceJob = null
+        retryJob?.cancel()
+        retryJob = null
+        diskSaveJob?.cancel()
+        diskSaveJob = null
+        saveToDiskSync()
+    }
+
+    fun clearPendingAndReset() {
+        flushDebounceJob?.cancel()
+        flushDebounceJob = null
+        retryJob?.cancel()
+        retryJob = null
+        diskSaveJob?.cancel()
+        diskSaveJob = null
+        consecutiveFailures = 0
+        synchronized(diskLock) {
+            pending.clear()
+            playbackId = null
+            startedAt = null
+            trackDurationMs = null
+            diskFile?.let { f -> runCatching { f.delete() } }
+        }
+    }
+
+    /** Drops queued playback-history events after the user clears listening history. */
+    fun dropPlaybackHistoryEvents() {
+        synchronized(diskLock) {
+            val kept = pending.filterNot { it.type in PLAYBACK_HISTORY_EVENT_TYPES }
+            if (kept.size != pending.size) {
+                pending.clear()
+                pending.addAll(kept)
+                saveToDiskSync()
+            }
+        }
+    }
+
     fun flushNow() = flush()
 
     fun flush() {
         flushDebounceJob?.cancel()
         flushDebounceJob = null
+        retryJob?.cancel()
+        retryJob = null
         if (pending.isEmpty() || api.session() == null) return
         if (!flushing.compareAndSet(false, true)) return
         scope.launch {
+            var failed = false
             try {
                 while (pending.isNotEmpty() && api.session() != null) {
-                    val batch = pending.toList().take(50)
+                    val batchLimit = batchSizeProvider().coerceIn(1, MAX_SEND_BATCH_SIZE)
+                    val batch = pending.toList().take(batchLimit)
                     if (batch.isEmpty()) break
-                    val ok = runCatching { api.sendEvents(batch) }.isSuccess
-                    if (!ok) break
+                    val ok = suspendRunCatching { api.sendEvents(batch) }.isSuccess
+                    if (!ok) {
+                        failed = true
+                        consecutiveFailures += 1
+                        break
+                    }
+                    consecutiveFailures = 0
                     pending.removeAll(batch.toSet())
                     saveToDiskSync()
                 }
             } finally {
                 flushing.set(false)
+                if (failed && pending.isNotEmpty() && api.session() != null) {
+                    scheduleRetry()
+                }
             }
         }
     }
 
     private fun loadFromDisk() {
         val f = diskFile ?: return
-        runCatching {
-            if (!f.isFile) return
-            val items = json.decodeFromString(ListSerializer(Event.serializer()), f.readText())
-            pending.addAll(items.takeLast(MAX_PENDING))
+        synchronized(diskLock) {
+            runCatching {
+                if (!f.isFile) return
+                val items = json.decodeFromString(ListSerializer(Event.serializer()), f.readText())
+                pending.addAll(items.takeLast(MAX_PENDING))
+            }
         }
     }
 
@@ -260,23 +332,38 @@ class EventTracker(
 
     private fun saveToDiskSync() {
         val f = diskFile ?: return
-        runCatching {
-            f.parentFile?.mkdirs()
-            val snapshot = pending.toList().takeLast(MAX_PENDING)
-            if (snapshot.isEmpty()) {
-                f.delete()
-            } else {
-                val tmp = File(f.parentFile, "${f.name}.tmp")
-                tmp.writeText(json.encodeToString(ListSerializer(Event.serializer()), snapshot))
-                tmp.renameTo(f)
+        synchronized(diskLock) {
+            runCatching {
+                f.parentFile?.mkdirs()
+                val snapshot = pending.toList().takeLast(MAX_PENDING)
+                if (snapshot.isEmpty()) {
+                    f.delete()
+                } else {
+                    val tmp = File(f.parentFile, "${f.name}.tmp")
+                    tmp.writeText(json.encodeToString(ListSerializer(Event.serializer()), snapshot))
+                    tmp.renameTo(f)
+                }
             }
         }
     }
 
     private companion object {
         const val MAX_PENDING = 500
+        const val DEFAULT_SEND_BATCH_SIZE = 50
+        const val MAX_SEND_BATCH_SIZE = 200
         const val FLUSH_BATCH_THRESHOLD = 10
         const val FLUSH_DEBOUNCE_MS = 7_000L
+        const val BASE_RETRY_DELAY_MS = 15_000L
+        const val MAX_RETRY_DELAY_MS = 300_000L
+        val PLAYBACK_HISTORY_EVENT_TYPES = setOf(
+            "play",
+            "pause",
+            "resume",
+            "seek",
+            "skip",
+            "complete",
+            "repeat",
+        )
         val VALID_SURFACES = setOf(
             "home",
             "search",

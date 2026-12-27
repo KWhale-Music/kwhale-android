@@ -37,6 +37,7 @@ object Downloads {
             tracks = tracks,
             alreadyDownloadedIds = downloadedIds,
             replaceExisting = replaceExisting,
+            quality = app.settings.downloadQuality.lowercase(),
         )
         if (queued > 0) {
             scheduleWorker(context, wifiOnly = app.settings.downloadWifiOnly, replaceConstraints = false)
@@ -46,7 +47,7 @@ object Downloads {
 
     fun cancel(context: Context, remoteId: String) {
         val app = context.applicationContext as KwhaleApp
-        app.downloadQueue.remove(remoteId)
+        app.downloadQueue.cancelItem(remoteId)
         WorkManager.getInstance(context).cancelUniqueWork("download-$remoteId")
         if (app.downloadQueue.pendingCount() == 0) {
             WorkManager.getInstance(context).cancelUniqueWork(BATCH_WORK_NAME)
