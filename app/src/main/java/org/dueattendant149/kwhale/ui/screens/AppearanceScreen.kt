@@ -455,9 +455,9 @@ private fun AppearancePreview(
 // Hand-grouped so 129 swatches read as a palette instead of noise. Order
 // inside a family follows the catalogue, so ids stay stable.
 
-private data class AccentFamily(val title: String, val accents: List<KwhaleAccent>)
+internal data class AccentFamily(val title: String, val accents: List<KwhaleAccent>)
 
-private val AccentFamilies: List<AccentFamily> = run {
+internal val AccentFamilies: List<AccentFamily> = run {
     val all = KwhaleAccents.all
     fun pick(vararg ids: Int): List<KwhaleAccent> =
         ids.toList().mapNotNull { id -> all.firstOrNull { it.id == id } }
@@ -465,7 +465,11 @@ private val AccentFamilies: List<AccentFamily> = run {
     listOf(
         AccentFamily(
             "Базовые",
-            pick(0, 1, 2, 3, 11, 12, 13, 14, 15, 16),
+            pick(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
+        ),
+        AccentFamily(
+            "iOS",
+            pick(17, 18, 19),
         ),
         AccentFamily(
             "Тёплые",
@@ -491,16 +495,14 @@ private val AccentFamilies: List<AccentFamily> = run {
 }
 
 private fun Color.isWarm(): Boolean {
-    val hsv = FloatArray(3)
-    android.graphics.Color.colorToHSV(
-        android.graphics.Color.argb(
-            255,
-            (red * 255).toInt(),
-            (green * 255).toInt(),
-            (blue * 255).toInt(),
-        ),
-        hsv,
-    )
-    val hue = hsv[0]
+    val maxC = maxOf(red, green, blue)
+    val minC = minOf(red, green, blue)
+    val delta = maxC - minC
+    val hue = when {
+        delta <= 0.0001f -> 0f
+        maxC == red -> 60f * (((green - blue) / delta) % 6f)
+        maxC == green -> 60f * (((blue - red) / delta) + 2f)
+        else -> 60f * (((red - green) / delta) + 4f)
+    }.let { if (it < 0f) it + 360f else it }
     return hue < 90f || hue > 300f
 }

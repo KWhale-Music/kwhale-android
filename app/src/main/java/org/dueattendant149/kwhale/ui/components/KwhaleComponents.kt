@@ -341,11 +341,30 @@ fun CoverArt(
                     .build()
             }
             var imageFailed by remember(effectiveUrl) { androidx.compose.runtime.mutableStateOf(false) }
+            var retryAttempt by remember(effectiveUrl) { androidx.compose.runtime.mutableIntStateOf(0) }
+            LaunchedEffect(imageFailed, retryAttempt, effectiveUrl) {
+                if (imageFailed && retryAttempt < 2) {
+                    val waitMs = if (retryAttempt == 0) 4_000L else 12_000L
+                    kotlinx.coroutines.delay(waitMs)
+                    retryAttempt += 1
+                    imageFailed = false
+                }
+            }
+            val retryRequest = remember(request, retryAttempt) {
+                if (retryAttempt == 0) {
+                    request
+                } else {
+                    request.newBuilder()
+                        .setParameter("retry", retryAttempt, memoryCacheKey = null)
+                        .build()
+                }
+            }
             if (imageFailed) {
                 FallbackCover()
             } else {
+                FallbackCover()
                 AsyncImage(
-                    model = request,
+                    model = retryRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     onError = { imageFailed = true },

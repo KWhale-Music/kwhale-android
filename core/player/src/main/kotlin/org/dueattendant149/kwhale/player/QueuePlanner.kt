@@ -355,4 +355,17 @@ class QueuePlanner(
         activeEntries = emptyList()
         currentIndex = -1
     }
+
+    /**
+     * Seeds the planner from an already-loaded platform queue (e.g. restored by
+     * [PlaybackService] from a widget snapshot) without altering shuffle state or order.
+     */
+    fun restoreQueue(items: List<Track>, startIndex: Int): Boolean {
+        if (items.isEmpty()) return false
+        val entries = items.map { QueueEntry(uid = nextUid++, track = it, upNext = false) }
+        baseEntries = entries
+        activeEntries = entries
+        currentIndex = startIndex.coerceIn(0, entries.lastIndex)
+        return true
+    }
 }

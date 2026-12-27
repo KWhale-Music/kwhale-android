@@ -128,6 +128,6 @@ class PlayerSnapshotStore(context: Context) {
         const val KEY_QUEUE_INDEX = "queue_index"
         const val KEY_PLAYING = "is_playing"
         const val KEY_UPDATED = "updated_at"
-        const val MAX_SAVED_QUEUE = 20
+        const val MAX_SAVED_QUEUE = 100
     }
 }

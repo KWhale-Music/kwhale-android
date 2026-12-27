@@ -150,37 +150,46 @@ fun CollectionScreen(
     val cached = remember(kind, collectionId) {
         app.cache.read(cacheKey, CollectionSnapshot.serializer())
     }
-    var title by remember { mutableStateOf(cached?.title.orEmpty()) }
-    var subtitle by remember { mutableStateOf(cached?.subtitle.orEmpty()) }
-    var meta by remember { mutableStateOf(cached?.meta.orEmpty()) }
-    var cover by remember { mutableStateOf(cached?.cover) }
-    var tracks by remember { mutableStateOf(cached?.tracks.orEmpty()) }
-    var albums by remember { mutableStateOf(cached?.albums.orEmpty()) }
-    var latestRelease by remember { mutableStateOf(cached?.latestRelease) }
-    var syncStatus by remember { mutableStateOf<org.dueattendant149.kwhale.network.model.ArtistSyncStatus?>(null) }
-    var canEdit by remember { mutableStateOf(cached?.canEdit ?: false) }
-    var showMenu by remember { mutableStateOf(false) }
-    var showRename by remember { mutableStateOf(false) }
-    var showDelete by remember { mutableStateOf(false) }
-    var showAddTracks by remember { mutableStateOf(false) }
-    var showDownloadSheet by remember { mutableStateOf(false) }
-    var editingTracks by remember { mutableStateOf(false) }
-    var draftTracks by remember { mutableStateOf<List<ApiTrack>>(emptyList()) }
-    var savingOrder by remember { mutableStateOf(false) }
-    var removingTrackId by remember { mutableStateOf<String?>(null) }
-    var renameText by remember { mutableStateOf("") }
-    var renameBusy by remember { mutableStateOf(false) }
-    var renameError by remember { mutableStateOf<String?>(null) }
-    var deleteBusy by remember { mutableStateOf(false) }
-    var deleteError by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(cached == null) }
+    var title by remember(kind, collectionId) { mutableStateOf(cached?.title.orEmpty()) }
+    var subtitle by remember(kind, collectionId) { mutableStateOf(cached?.subtitle.orEmpty()) }
+    var meta by remember(kind, collectionId) { mutableStateOf(cached?.meta.orEmpty()) }
+    var cover by remember(kind, collectionId) { mutableStateOf(cached?.cover) }
+    var tracks by remember(kind, collectionId) { mutableStateOf(cached?.tracks.orEmpty()) }
+    var albums by remember(kind, collectionId) { mutableStateOf(cached?.albums.orEmpty()) }
+    var latestRelease by remember(kind, collectionId) { mutableStateOf(cached?.latestRelease) }
+    var syncStatus by remember(kind, collectionId) { mutableStateOf<org.dueattendant149.kwhale.network.model.ArtistSyncStatus?>(null) }
+    var canEdit by remember(kind, collectionId) { mutableStateOf(cached?.canEdit ?: false) }
+    var showMenu by remember(kind, collectionId) { mutableStateOf(false) }
+    var showRename by remember(kind, collectionId) { mutableStateOf(false) }
+    var showDelete by remember(kind, collectionId) { mutableStateOf(false) }
+    var showAddTracks by remember(kind, collectionId) { mutableStateOf(false) }
+    var showDownloadSheet by remember(kind, collectionId) { mutableStateOf(false) }
+    var editingTracks by remember(kind, collectionId) { mutableStateOf(false) }
+    var draftTracks by remember(kind, collectionId) { mutableStateOf<List<ApiTrack>>(emptyList()) }
+    var savingOrder by remember(kind, collectionId) { mutableStateOf(false) }
+    var removingTrackId by remember(kind, collectionId) { mutableStateOf<String?>(null) }
+    var renameText by remember(kind, collectionId) { mutableStateOf("") }
+    var renameBusy by remember(kind, collectionId) { mutableStateOf(false) }
+    var renameError by remember(kind, collectionId) { mutableStateOf<String?>(null) }
+    var deleteBusy by remember(kind, collectionId) { mutableStateOf(false) }
+    var deleteError by remember(kind, collectionId) { mutableStateOf<String?>(null) }
+    var loading by remember(kind, collectionId) { mutableStateOf(cached == null) }
     val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
-    var error by remember { mutableStateOf<String?>(null) }
-    var reload by remember { mutableStateOf(0) }
-    var isFavorite by remember { mutableStateOf(cached?.isFavorite ?: false) }
-    var isFollowed by remember { mutableStateOf(cached?.isFollowed ?: false) }
-    var isOwned by remember { mutableStateOf(cached?.isOwned ?: false) }
-    var actionBusy by remember { mutableStateOf(false) }
+    var error by remember(kind, collectionId) { mutableStateOf<String?>(null) }
+    var reload by remember(kind, collectionId) { mutableStateOf(0) }
+    var isFavorite by remember(kind, collectionId) { mutableStateOf(cached?.isFavorite ?: false) }
+    var isFollowed by remember(kind, collectionId) { mutableStateOf(cached?.isFollowed ?: false) }
+    var isOwned by remember(kind, collectionId) { mutableStateOf(cached?.isOwned ?: false) }
+    var actionBusy by remember(kind, collectionId) { mutableStateOf(false) }
+    LaunchedEffect(kind, collectionId) {
+        if (kind == "playlist") {
+            app.collectionMutations.collect { mutatedId ->
+                if (mutatedId == collectionId) {
+                    reload++
+                }
+            }
+        }
+    }
     val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
     val playerState by app.player.state.collectAsStateWithLifecycle()
     val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsStateWithLifecycle()

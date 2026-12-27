@@ -352,35 +352,70 @@ object WidgetStatePublisher {
         }
     }
 
-    /** Writes EMPTY only to widget instances that do not have any persisted state yet. */
+    /** Writes state ONLY to widget instances that do not have any persisted status yet. */
     suspend fun ensureInitialized(context: Context) {
         val appContext = context.applicationContext
         val ids = widgetIds(appContext)
+        if (ids.isEmpty()) return
         val widget = PlayerWidget()
-        for (id in ids) {
-            try {
-                val current = getAppWidgetState(appContext, PreferencesGlanceStateDefinition, id)
-                if (current[WidgetPrefs.status] == null) {
-                    writeSnapshot(
-                        appContext,
-                        WidgetSnapshotData(
-                            title = "",
-                            artist = "",
-                            isPlaying = false,
-                            hasQueue = false,
-                            coverUrl = null,
-                            playerErrorMessage = null,
-                        ),
-                    )
-                    return
+        pushMutex.withLock {
+            var sourcePrefs: androidx.datastore.preferences.core.Preferences? = null
+            val uninitializedIds = mutableListOf<GlanceId>()
+            for (id in ids) {
+                try {
+                    val current = getAppWidgetState(appContext, PreferencesGlanceStateDefinition, id)
+                    if (current[WidgetPrefs.status] == null) {
+                        uninitializedIds.add(id)
+                    } else if (sourcePrefs == null) {
+                        sourcePrefs = current
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(WIDGET_TAG, "ensureInitialized failed reading $id", t)
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                Log.w(WIDGET_TAG, "ensureInitialized failed for $id", t)
+            }
+            val now = System.currentTimeMillis()
+            for (id in uninitializedIds) {
+                try {
+                    updateAppWidgetState(appContext, PreferencesGlanceStateDefinition, id) { prefs ->
+                        val template = sourcePrefs
+                        if (template != null) {
+                            prefs.toMutablePreferences().apply {
+                                this[WidgetPrefs.title] = template[WidgetPrefs.title] ?: ""
+                                this[WidgetPrefs.artist] = template[WidgetPrefs.artist] ?: ""
+                                this[WidgetPrefs.nextTitle] = template[WidgetPrefs.nextTitle] ?: ""
+                                this[WidgetPrefs.isPlaying] = template[WidgetPrefs.isPlaying] ?: false
+                                this[WidgetPrefs.artPath] = template[WidgetPrefs.artPath] ?: ""
+                                this[WidgetPrefs.artSource] = template[WidgetPrefs.artSource] ?: ""
+                                this[WidgetPrefs.status] = template[WidgetPrefs.status] ?: WidgetStatus.EMPTY.wireValue
+                                this[WidgetPrefs.errorMsg] = template[WidgetPrefs.errorMsg] ?: ""
+                                this[WidgetPrefs.hasQueue] = template[WidgetPrefs.hasQueue] ?: false
+                                this[WidgetPrefs.updatedAtMs] = template[WidgetPrefs.updatedAtMs] ?: now
+                            }
+                        } else {
+                            prefs.toMutablePreferences().apply {
+                                this[WidgetPrefs.title] = ""
+                                this[WidgetPrefs.artist] = ""
+                                this[WidgetPrefs.nextTitle] = ""
+                                this[WidgetPrefs.isPlaying] = false
+                                this[WidgetPrefs.artPath] = ""
+                                this[WidgetPrefs.artSource] = ""
+                                this[WidgetPrefs.status] = WidgetStatus.EMPTY.wireValue
+                                this[WidgetPrefs.errorMsg] = ""
+                                this[WidgetPrefs.hasQueue] = false
+                                this[WidgetPrefs.updatedAtMs] = now
+                            }
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(WIDGET_TAG, "ensureInitialized failed writing $id", t)
+                }
             }
         }
-        // Also trigger recomposition so newly placed widgets immediately draw Preferences.
+        // Trigger recomposition so newly placed widgets immediately draw Preferences.
         for (id in ids) {
             try {
                 widget.update(appContext, id)

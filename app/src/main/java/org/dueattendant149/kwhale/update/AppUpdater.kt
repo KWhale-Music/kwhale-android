@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import org.dueattendant149.kwhale.network.model.AppRelease
 import org.dueattendant149.kwhale.util.suspendRunCatching
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * In-app updater: check → prompt (caller) → download → system installer.
@@ -84,9 +85,11 @@ class AppUpdater(
                 val dir = File(context.cacheDir, "updates").apply { mkdirs() }
                 val target = File(dir, "kwhale-${release.versionName}.apk")
                 withContext(Dispatchers.IO) {
-                    downloadApk(target) { read, total ->
+                    val downloaded = downloadApk(target) { read, total ->
                         _state.value = State.Downloading(read, total)
                     }
+                    verifyDownloadedApk(downloaded, release)
+                    downloaded
                 }
             }.onSuccess { file ->
                 _state.value = State.ReadyToInstall(file)
@@ -101,6 +104,41 @@ class AppUpdater(
     }
 
     companion object {
+        /** Verifies downloaded APK size and optional SHA-256 digest before install. */
+        internal fun verifyDownloadedApk(file: File, release: AppRelease) {
+            if (!file.isFile || file.length() <= 0L) {
+                file.delete()
+                throw IllegalStateException("Загруженный APK пуст или повреждён")
+            }
+            if (release.sizeBytes > 0L && file.length() != release.sizeBytes) {
+                file.delete()
+                throw IllegalStateException(
+                    "Неполная загрузка APK (${file.length()} из ${release.sizeBytes} байт)",
+                )
+            }
+            val expectedSha = release.sha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            if (expectedSha != null) {
+                val actualSha = sha256Hex(file)
+                if (actualSha != expectedSha) {
+                    file.delete()
+                    throw IllegalStateException("Контрольная сумма APK не совпадает")
+                }
+            }
+        }
+
+        internal fun sha256Hex(file: File): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
         /** Returns true when [currentVersion] is strictly older than server-required [minVersion]. */
         fun isBelowMinClientVersion(currentVersion: String, minVersion: String): Boolean {
             fun parse(v: String): List<Int> = v

@@ -232,4 +232,50 @@ class LibraryAndDownloadTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `DownloadQueueStore pins quality and backs up corrupt queue file`() {
+        val dir = createTempDirectory("kwhale-dlq-quality").toFile()
+        try {
+            val file = File(dir, "queue.json")
+            val store = DownloadQueueStore(file)
+            assertEquals(1, store.enqueueBatch(listOf(uiTrack("q1")), quality = "original"))
+            val reloaded = DownloadQueueStore(file)
+            assertEquals("original", reloaded.find("q1")?.quality)
+
+            val corruptFile = File(dir, "corrupt.json")
+            corruptFile.writeText("{not valid json")
+            val recovered = DownloadQueueStore(corruptFile)
+            assertTrue(recovered.all().isEmpty())
+            assertTrue(recovered.storageError.value != null)
+            val backups = dir.listFiles()?.filter { it.name.startsWith("corrupt.json.corrupt.") }.orEmpty()
+            assertEquals(1, backups.size)
+            assertEquals("{not valid json", backups.first().readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `ContentCache stale async write cannot resurrect invalidated or cleared key`() = kotlinx.coroutines.test.runTest {
+        val dir = createTempDirectory("kwhale-cache-race").toFile()
+        try {
+            val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+            val cache = ContentCache(dir, writeDispatcher = dispatcher)
+            cache.userScope = "u1"
+            cache.write("item", String.serializer(), "old-value")
+            cache.invalidate("item")
+            testScheduler.advanceUntilIdle()
+            assertNull(cache.read("item", String.serializer()))
+            assertFalse(File(dir, "u1__item.json").exists())
+
+            cache.write("item", String.serializer(), "before-clear")
+            cache.clearAll()
+            testScheduler.advanceUntilIdle()
+            assertNull(cache.read("item", String.serializer()))
+            assertFalse(File(dir, "u1__item.json").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

@@ -169,8 +169,8 @@ class KwhaleApi(
     suspend fun trackInfo(id: String): TrackInfo = client.get("/tracks/$id/info", TrackInfo.serializer())
     suspend fun trackStreamLink(trackId: String, ttl: Int? = null): TrackStreamLink =
         client.get("/tracks/$trackId/stream-link", TrackStreamLink.serializer(), mapOf("ttl" to ttl?.toString()))
-    suspend fun similarTracks(trackId: String, limit: Int? = null): TracksPage =
-        client.get("/tracks/$trackId/similar", TracksPage.serializer(), limit(limit))
+    suspend fun similarTracks(trackId: String, limit: Int? = null): TrackRecommendationsPage =
+        client.get("/tracks/$trackId/similar", TrackRecommendationsPage.serializer(), limit(limit))
     suspend fun album(id: String): Album = client.get("/albums/$id", Album.serializer())
     suspend fun albumTracks(
         id: String,

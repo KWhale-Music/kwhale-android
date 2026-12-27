@@ -62,6 +62,8 @@ fun HistoryScreen(
     var nextCursor by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var clearGeneration by remember { mutableStateOf(0) }
     var clearing by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -171,17 +173,24 @@ fun HistoryScreen(
                                 onClick = {
                                     val cursor = nextCursor
                                     if (cursor != null && !loadingMore) {
+                                        val gen = clearGeneration
                                         loadingMore = true
-                                        scope.launch {
+                                        loadMoreJob = scope.launch {
                                             suspendRunCatching { app.api.history(cursor = cursor, limit = 50) }
                                                 .onSuccess { page ->
-                                                    tracks = tracks + page.items.map { it.track }
-                                                    nextCursor = page.nextCursor
+                                                    if (clearGeneration == gen) {
+                                                        tracks = tracks + page.items.map { it.track }
+                                                        nextCursor = page.nextCursor
+                                                    }
                                                 }
                                                 .onFailure {
-                                                    snackbarHost?.showSnackbar("Не удалось загрузить ещё")
+                                                    if (clearGeneration == gen) {
+                                                        snackbarHost?.showSnackbar("Не удалось загрузить ещё")
+                                                    }
                                                 }
-                                            loadingMore = false
+                                            if (clearGeneration == gen) {
+                                                loadingMore = false
+                                            }
                                         }
                                     }
                                 },
@@ -205,9 +214,14 @@ fun HistoryScreen(
             busy = clearing,
             onConfirm = {
                 clearing = true
+                clearGeneration++
+                loadMoreJob?.cancel()
+                loadMoreJob = null
+                loadingMore = false
                 scope.launch {
                     suspendRunCatching { app.api.clearHistory() }
                         .onSuccess {
+                            app.events.dropPlaybackHistoryEvents()
                             tracks = emptyList()
                             nextCursor = null
                             confirmClear = false

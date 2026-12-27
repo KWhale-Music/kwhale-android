@@ -71,12 +71,24 @@ internal fun AddToPlaylistSheet(
     var actionError by remember { mutableStateOf<String?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
+    var createdPlaylist by remember { mutableStateOf<Playlist?>(null) }
 
     fun loadPlaylists() {
         loading = true
         loadError = null
         scope.launch {
-            suspendRunCatching { app.api.playlists(limit = 100).items }
+            suspendRunCatching {
+                val out = mutableListOf<Playlist>()
+                var cursor: String? = null
+                for (i in 0 until 50) {
+                    val page = app.api.playlists(cursor = cursor, limit = 100)
+                    out.addAll(page.items)
+                    val next = page.nextCursor
+                    if (next == null || next == cursor || page.items.isEmpty()) break
+                    cursor = next
+                }
+                out.distinctBy { it.id }
+            }
                 .onSuccess {
                     playlists = it
                     loading = false
@@ -155,6 +167,7 @@ internal fun AddToPlaylistSheet(
                                         suspendRunCatching { app.api.addPlaylistTracks(playlist.id, listOf(track.id)) }
                                             .onSuccess {
                                                 app.events.playlistAdd(track.toUi(app.api), playlist.id, "track_menu")
+                                                app.notifyPlaylistMutated(playlist.id)
                                                 saving = false
                                                 onDone()
                                             }
@@ -211,11 +224,14 @@ internal fun AddToPlaylistSheet(
             icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
             value = newName,
             onValueChange = {
+                if (it != newName) {
+                    createdPlaylist = null
+                }
                 newName = it
                 if (actionError != null) actionError = null
             },
             label = "Название",
-            confirmLabel = "Создать",
+            confirmLabel = if (createdPlaylist != null) "Повторить" else "Создать",
             error = actionError,
             busy = saving,
             confirmEnabled = !saving && newName.trim().isNotEmpty(),
@@ -225,23 +241,43 @@ internal fun AddToPlaylistSheet(
                     saving = true
                     actionError = null
                     scope.launch {
+                        val existingCreated = createdPlaylist
+                        val targetPlaylist = if (existingCreated != null) {
+                            existingCreated
+                        } else {
+                            val createRes = suspendRunCatching { app.api.createPlaylist(PlaylistCreate(name)) }
+                            val created = createRes.getOrNull()
+                            if (created == null) {
+                                saving = false
+                                actionError = "Не удалось создать плейлист"
+                                return@launch
+                            }
+                            createdPlaylist = created
+                            if (playlists.none { it.id == created.id }) {
+                                playlists = listOf(created) + playlists
+                            }
+                            created
+                        }
                         suspendRunCatching {
-                            val created = app.api.createPlaylist(PlaylistCreate(name))
-                            app.api.addPlaylistTracks(created.id, listOf(track.id))
-                            created.id
-                        }.onSuccess { createdId ->
-                            app.events.playlistAdd(track.toUi(app.api), createdId, "track_menu")
+                            app.api.addPlaylistTracks(targetPlaylist.id, listOf(track.id))
+                        }.onSuccess {
+                            app.events.playlistAdd(track.toUi(app.api), targetPlaylist.id, "track_menu")
+                            app.notifyPlaylistMutated(targetPlaylist.id)
                             saving = false
+                            createdPlaylist = null
                             showCreate = false
                             onDone()
                         }.onFailure {
                             saving = false
-                            actionError = "Не удалось создать плейлист"
+                            actionError = "Плейлист создан, но трек не добавился — нажмите «Повторить»"
                         }
                     }
                 }
             },
-            onDismiss = { showCreate = false },
+            onDismiss = {
+                createdPlaylist = null
+                showCreate = false
+            },
         )
     }
 }

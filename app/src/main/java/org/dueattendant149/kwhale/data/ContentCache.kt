@@ -8,6 +8,9 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Small disk cache for screen payloads.
@@ -17,9 +20,13 @@ import java.io.File
  * refresh in the background; only a cold start shows a skeleton.
  *
  * Files live in filesDir/ui-cache and are versioned by key ("home-v1").
- * Writes are atomic and happen off the main thread.
+ * Writes use unique temp files and per-key + global epochs so stale writes
+ * cannot overwrite newer values or resurrect invalidated/cleared data.
  */
-class ContentCache(private val dir: File) {
+class ContentCache(
+    private val dir: File,
+    private val writeDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
+) {
 
     constructor(context: Context) : this(File(context.filesDir, "ui-cache"))
 
@@ -27,12 +34,20 @@ class ContentCache(private val dir: File) {
         dir.mkdirs()
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + writeDispatcher)
     private val memory = mutableMapOf<String, Any?>()
+    private val keyLocks = ConcurrentHashMap<String, Any>()
+    private val keyEpochs = ConcurrentHashMap<String, AtomicLong>()
+    private val globalEpoch = AtomicLong(0L)
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    private fun lockFor(scoped: String): Any = keyLocks.computeIfAbsent(scoped) { Any() }
+
+    private fun epochFor(scoped: String): AtomicLong =
+        keyEpochs.computeIfAbsent(scoped) { AtomicLong(0L) }
 
     @Volatile
     var userScope: String = "anon"
@@ -62,16 +77,31 @@ class ContentCache(private val dir: File) {
 
     fun <T> write(key: String, serializer: KSerializer<T>, value: T) {
         val scoped = scopedKey(key)
+        val expectedGlobal = globalEpoch.get()
+        val expectedKey = epochFor(scoped).incrementAndGet()
+        val encoded = runCatching { json.encodeToString(serializer, value) }
+            .onFailure { t -> runCatching { android.util.Log.w("KWhaleCache", "encode failed for $scoped: ${t.message}") } }
+            .getOrNull() ?: return
         synchronized(memory) { memory[scoped] = value }
         scope.launch {
-            runCatching {
-                val target = file(scoped)
-                val tmp = File(dir, "${target.name}.tmp")
-                tmp.writeText(json.encodeToString(serializer, value))
-                if (!tmp.renameTo(target)) {
-                    target.delete()
-                    tmp.renameTo(target)
+            val target = file(scoped)
+            val tmp = File(dir, "${target.name}.${UUID.randomUUID()}.tmp")
+            try {
+                if (globalEpoch.get() != expectedGlobal || epochFor(scoped).get() != expectedKey) return@launch
+                tmp.writeText(encoded)
+                synchronized(lockFor(scoped)) {
+                    if (globalEpoch.get() != expectedGlobal || epochFor(scoped).get() != expectedKey) {
+                        tmp.delete()
+                        return@launch
+                    }
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
                 }
+            } catch (t: Throwable) {
+                tmp.delete()
+                runCatching { android.util.Log.w("KWhaleCache", "write failed for $scoped: ${t.message}") }
             }
         }
     }
@@ -89,8 +119,11 @@ class ContentCache(private val dir: File) {
 
     fun invalidate(key: String) {
         val scoped = scopedKey(key)
-        synchronized(memory) { memory.remove(scoped) }
-        file(scoped).delete()
+        synchronized(lockFor(scoped)) {
+            epochFor(scoped).incrementAndGet()
+            synchronized(memory) { memory.remove(scoped) }
+            file(scoped).delete()
+        }
     }
 
     fun invalidateHome() = invalidate(HOME)
@@ -110,6 +143,7 @@ class ContentCache(private val dir: File) {
     fun invalidateArtist(id: String) = invalidate(artist(id))
 
     fun clearAll() {
+        globalEpoch.incrementAndGet()
         synchronized(memory) { memory.clear() }
         dir.listFiles()?.forEach { it.delete() }
         onLibraryInvalidated?.invoke()

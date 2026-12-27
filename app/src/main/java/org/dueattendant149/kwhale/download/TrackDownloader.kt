@@ -51,6 +51,8 @@ internal object TrackDownloader {
         coverUrl: String?,
         durationSec: Int,
         replaceExisting: Boolean = false,
+        requestedQuality: String? = null,
+        isCancelled: () -> Boolean = { false },
         onProgress: (percent: Int) -> Unit,
     ): DownloadedTrack {
         val store = app.downloads
@@ -60,7 +62,8 @@ internal object TrackDownloader {
         val tempDest = File(dir, "$safeId.part")
         var backupDest: File? = null
         try {
-            val reqQuality = app.settings.downloadQuality.lowercase()
+            val reqQuality = requestedQuality?.takeIf { it.isNotBlank() }?.lowercase()
+                ?: app.settings.downloadQuality.lowercase()
             val mime = app.api.downloadTrack(
                 remoteId,
                 tempDest,
@@ -95,6 +98,10 @@ internal object TrackDownloader {
                 kotlin.math.abs(probe.durationSec - durationSec) > DURATION_TOLERANCE_SEC
             ) {
                 throw DurationMismatchException(durationSec, probe.durationSec)
+            }
+
+            if (isCancelled()) {
+                throw kotlinx.coroutines.CancellationException("Download cancelled for $remoteId")
             }
 
             val ext = extForMime(cleanMime)

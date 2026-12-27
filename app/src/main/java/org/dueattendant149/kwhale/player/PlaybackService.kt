@@ -186,13 +186,17 @@ class PlaybackService : MediaSessionService() {
                 controller: MediaSession.ControllerInfo,
             ): MediaSession.ConnectionResult {
                 val base = super.onConnect(session, controller)
-                val availableCommands = base.availableSessionCommands
-                    .buildUpon()
-                    .add(toggleLikeCommand)
-                    .add(widgetPlayPauseCommand)
-                    .add(widgetNextCommand)
-                    .add(widgetPreviousCommand)
-                    .build()
+                val availableCommands = if (isTrustedController(session, controller)) {
+                    base.availableSessionCommands
+                        .buildUpon()
+                        .add(toggleLikeCommand)
+                        .add(widgetPlayPauseCommand)
+                        .add(widgetNextCommand)
+                        .add(widgetPreviousCommand)
+                        .build()
+                } else {
+                    base.availableSessionCommands
+                }
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailablePlayerCommands(base.availablePlayerCommands)
                     .setAvailableSessionCommands(availableCommands)
@@ -206,6 +210,9 @@ class PlaybackService : MediaSessionService() {
                 args: Bundle,
             ): ListenableFuture<SessionResult> {
                 if (customCommand.customAction == ACTION_TOGGLE_LIKE) {
+                    if (!isTrustedController(session, controller)) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    }
                     // Read from ExoPlayer-backed state, never app.player.state (planner may be empty).
                     val track = currentUiTrack.value ?: buildUiTrackFromExoPlayer(app, exoPlayer)
                     if (track != null && !track.remoteId.isNullOrBlank()) {
@@ -217,6 +224,9 @@ class PlaybackService : MediaSessionService() {
                     customCommand.customAction == ACTION_WIDGET_NEXT ||
                     customCommand.customAction == ACTION_WIDGET_PREVIOUS
                 ) {
+                    if (!isTrustedController(session, controller)) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    }
                     return handleWidgetCommand(app, customCommand.customAction)
                 }
                 return super.onCustomCommand(session, controller, customCommand, args)
@@ -377,10 +387,22 @@ class PlaybackService : MediaSessionService() {
                         coverUrl = track.coverUrl,
                     )
                 } else {
+                    val rank = listOf("original", "high", "normal", "low")
+                    val desiredIdx = rank.indexOf(quality).coerceAtLeast(0)
+                    val online = isOnline()
+                    val preferredOrder = if (online) rank.subList(0, desiredIdx + 1) else rank
+                    val cachedKey = PlaybackCache.getOrNull()?.findBestCachedKey(
+                        remoteId = rid,
+                        preferredOrder = preferredOrder,
+                        serverOrigin = origin,
+                        requireNonEmpty = true,
+                    )
+                    val resolvedQuality = cachedKey?.substringAfterLast(':')?.takeIf { it in rank } ?: quality
+                    val resolvedKey = cachedKey ?: PlaybackCache.cacheKey(rid, resolvedQuality, origin)
                     mediaItemWithExtras(
                         mediaId = track.id.toString(),
-                        uri = app.api.streamUrl(rid, quality),
-                        cacheKey = PlaybackCache.cacheKey(rid, quality, origin),
+                        uri = app.api.streamUrl(rid, resolvedQuality),
+                        cacheKey = resolvedKey,
                         remoteId = rid,
                         title = track.title,
                         artist = track.artist,
@@ -401,11 +423,36 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun isTrustedController(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+    ): Boolean =
+        controller.packageName == packageName ||
+            session.isMediaNotificationController(controller) ||
+            session.isAutoCompanionController(controller) ||
+            session.isAutomotiveController(controller)
+
+    private fun isOnline(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun resolveRestoreQuality(app: KwhaleApp): String {
+        val pref = app.settings.streamQuality.uppercase()
+        if (pref == "ORIGINAL" || pref == "HIGH" || pref == "NORMAL" || pref == "LOW") {
+            return pref.lowercase()
+        }
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val downKbps = caps?.linkDownstreamBandwidthKbps ?: 0
+        return if (caps != null && downKbps in 1..1499) "normal" else "high"
+    }
+
     private fun restoreLastTrackIntoPlayer(app: KwhaleApp, player: ExoPlayer, startOffset: Int = 0): Boolean {
         val slice = app.widgetSnapshot.loadQueueSlice() ?: return false
-        val quality = app.settings.streamQuality.lowercase().let {
-            if (it in setOf("high", "normal", "low")) it else "high"
-        }
+        val quality = resolveRestoreQuality(app)
         val items = slice.tracks.mapNotNull { buildMediaItemForRestore(app, it, quality) }
         if (items.isEmpty()) return false
         val targetIndex = (slice.currentIndex + startOffset).let { idx ->
@@ -445,11 +492,12 @@ class PlaybackService : MediaSessionService() {
             val count = p.mediaItemCount
             val curIdx = p.currentMediaItemIndex
             if (count > 0 && curIdx in 0 until count) {
-                val snapshotTracks = ArrayList<Track>(minOf(count, 20))
-                val half = 10
+                val maxSlice = 100
+                val snapshotTracks = ArrayList<Track>(minOf(count, maxSlice))
+                val half = maxSlice / 2
                 val start = (curIdx - half).coerceAtLeast(0)
-                val end = (start + 20).coerceAtMost(count)
-                val adjustedStart = (end - 20).coerceAtLeast(0)
+                val end = (start + maxSlice).coerceAtMost(count)
+                val adjustedStart = (end - maxSlice).coerceAtLeast(0)
                 for (i in adjustedStart until end) {
                     val item = p.getMediaItemAt(i)
                     val ui = if (i == curIdx) track else fallbackTrackFromMediaItem(item, 0L, false)

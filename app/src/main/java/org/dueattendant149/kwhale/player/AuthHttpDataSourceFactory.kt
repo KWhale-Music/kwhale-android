@@ -32,7 +32,7 @@ class AuthHttpDataSourceFactory(
                 val host = allowedHost()
                 val isSignedMedia = dataSpec.uri.getQueryParameter("sig") != null &&
                     dataSpec.uri.getQueryParameter("exp") != null
-                if (!isSignedMedia && host != null &&
+                if (host != null &&
                     !dataSpec.uri.host.equals(host, ignoreCase = true)
                 ) {
                     throw java.io.IOException(

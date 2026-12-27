@@ -132,17 +132,23 @@ fun SearchScreen(
 
     LaunchedEffect(Unit) {
         if (cached != null && app.cache.isFresh(ContentCache.SEARCH_BOOTSTRAP, 60_000)) return@LaunchedEffect
-        val nextHistory = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.searchHistory().items }.getOrDefault(emptyList())
-        val nextGenres = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.genres().items }.getOrDefault(emptyList())
-        val nextArtists = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.topArtists(limit = 12).items }.getOrDefault(emptyList())
-        history = nextHistory
-        genres = nextGenres
-        topArtists = nextArtists
-        app.cache.write(
-            ContentCache.SEARCH_BOOTSTRAP,
-            SearchBootstrapSnapshot.serializer(),
-            SearchBootstrapSnapshot(nextHistory, nextGenres, nextArtists),
-        )
+        val historyRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.searchHistory().items }
+        val genresRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.genres().items }
+        val artistsRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.topArtists(limit = 12).items }
+        historyRes.onSuccess { history = it }
+        genresRes.onSuccess { genres = it }
+        artistsRes.onSuccess { topArtists = it }
+        if (historyRes.isSuccess && genresRes.isSuccess && artistsRes.isSuccess) {
+            app.cache.write(
+                ContentCache.SEARCH_BOOTSTRAP,
+                SearchBootstrapSnapshot.serializer(),
+                SearchBootstrapSnapshot(
+                    history = historyRes.getOrThrow(),
+                    genres = genresRes.getOrThrow(),
+                    artists = artistsRes.getOrThrow(),
+                ),
+            )
+        }
     }
 
     LaunchedEffect(query) {

@@ -105,11 +105,15 @@ class QueuePrefetcher(
         val count = player.mediaItemCount
         if (count == 0) {
             lastWindow = null
+            job?.cancel()
+            activeWriter?.cancel()
             return
         }
         val start = (player.currentMediaItemIndex + 1).coerceAtLeast(0)
         if (start >= count) {
             lastWindow = null
+            job?.cancel()
+            activeWriter?.cancel()
             return
         }
         val end = minOf(count, start + LOOKAHEAD)
@@ -168,9 +172,7 @@ class QueuePrefetcher(
         val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
         val network = manager.activeNetwork ?: return false
         val capabilities = manager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
     companion object {

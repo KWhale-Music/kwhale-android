@@ -5,8 +5,13 @@ import android.os.SystemClock
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.KwhaleApp
 import org.dueattendant149.kwhale.network.ApiException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Single sequential WorkManager worker draining [DownloadQueueStore].
@@ -51,60 +56,99 @@ class BatchDownloadWorker(
                 ),
             )
 
+            val cancelledItem = AtomicBoolean(false)
+            val activeChild = AtomicReference<Job?>(null)
+            val cancelHandler: (String) -> Unit = { id ->
+                if (id == next.remoteId) {
+                    cancelledItem.set(true)
+                    activeChild.get()?.cancel()
+                }
+            }
+            queue.onCancelRemoteId = cancelHandler
+
             var lastNotifMs = 0L
             var lastNotifPct = -1
+            var retryNeeded = false
             try {
-                TrackDownloader.downloadAndVerify(
-                    context = applicationContext,
-                    app = app,
-                    remoteId = next.remoteId,
-                    streamUrl = next.streamUrl,
-                    title = next.title,
-                    artist = next.artist,
-                    coverUrl = next.coverUrl,
-                    durationSec = next.durationSec,
-                    replaceExisting = next.replaceExisting,
-                    onProgress = { percent ->
-                        queue.updateProgress(next.remoteId, percent)
-                        val now = SystemClock.elapsedRealtime()
-                        if (percent != lastNotifPct && (percent == 100 || now - lastNotifMs >= 450L)) {
-                            lastNotifPct = percent
-                            lastNotifMs = now
-                            setForegroundAsync(
-                                TrackDownloader.createForegroundInfo(
-                                    context = applicationContext,
-                                    title = next.title,
-                                    progress = percent,
-                                    remainingCount = remaining,
-                                ),
-                            )
-                        }
-                    },
-                )
-                queue.markCompleted(next.remoteId)
+                val itemQuality = next.quality?.takeIf { it.isNotBlank() }
+                    ?: app.settings.downloadQuality.lowercase()
+                coroutineScope {
+                    val job = launch {
+                        TrackDownloader.downloadAndVerify(
+                            context = applicationContext,
+                            app = app,
+                            remoteId = next.remoteId,
+                            streamUrl = next.streamUrl,
+                            title = next.title,
+                            artist = next.artist,
+                            coverUrl = next.coverUrl,
+                            durationSec = next.durationSec,
+                            replaceExisting = next.replaceExisting,
+                            requestedQuality = itemQuality,
+                            isCancelled = { cancelledItem.get() },
+                            onProgress = { percent ->
+                                if (cancelledItem.get()) return@downloadAndVerify
+                                queue.updateProgress(next.remoteId, percent)
+                                val now = SystemClock.elapsedRealtime()
+                                if (percent != lastNotifPct && (percent == 100 || now - lastNotifMs >= 450L)) {
+                                    lastNotifPct = percent
+                                    lastNotifMs = now
+                                    setForegroundAsync(
+                                        TrackDownloader.createForegroundInfo(
+                                            context = applicationContext,
+                                            title = next.title,
+                                            progress = percent,
+                                            remainingCount = remaining,
+                                        ),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    activeChild.set(job)
+                    if (cancelledItem.get()) job.cancel()
+                    job.join()
+                }
+                if (!cancelledItem.get()) {
+                    queue.markCompleted(next.remoteId)
+                }
             } catch (ce: CancellationException) {
-                queue.resetToQueued(next.remoteId)
-                throw ce
-            } catch (mismatch: DurationMismatchException) {
-                queue.markFailedPermanent(next.remoteId, mismatch.message)
-            } catch (apiErr: ApiException) {
-                if (apiErr.statusCode in 400..499 && apiErr.statusCode != 408 && apiErr.statusCode != 429) {
-                    queue.markFailedPermanent(next.remoteId, apiErr.message)
-                } else if (!TrackDownloader.isNetworkConnected(applicationContext, app.settings.downloadWifiOnly)) {
-                    queue.resetToQueued(next.remoteId)
-                    return Result.retry()
+                if (cancelledItem.get()) {
+                    queue.remove(next.remoteId)
                 } else {
-                    queue.requeueAfterError(next.remoteId, apiErr.message, MAX_ITEM_ATTEMPTS)
-                }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (err: Exception) {
-                if (!TrackDownloader.isNetworkConnected(applicationContext, app.settings.downloadWifiOnly)) {
                     queue.resetToQueued(next.remoteId)
-                    return Result.retry()
+                    throw ce
                 }
-                queue.requeueAfterError(next.remoteId, err.message, MAX_ITEM_ATTEMPTS)
+            } catch (mismatch: DurationMismatchException) {
+                if (!cancelledItem.get()) {
+                    queue.markFailedPermanent(next.remoteId, mismatch.message)
+                }
+            } catch (apiErr: ApiException) {
+                if (!cancelledItem.get()) {
+                    if (apiErr.statusCode in 400..499 && apiErr.statusCode != 408 && apiErr.statusCode != 429) {
+                        queue.markFailedPermanent(next.remoteId, apiErr.message)
+                    } else if (!TrackDownloader.isNetworkConnected(applicationContext, app.settings.downloadWifiOnly)) {
+                        queue.resetToQueued(next.remoteId)
+                        retryNeeded = true
+                    } else {
+                        queue.requeueAfterError(next.remoteId, apiErr.message, MAX_ITEM_ATTEMPTS)
+                    }
+                }
+            } catch (err: Exception) {
+                if (!cancelledItem.get()) {
+                    if (!TrackDownloader.isNetworkConnected(applicationContext, app.settings.downloadWifiOnly)) {
+                        queue.resetToQueued(next.remoteId)
+                        retryNeeded = true
+                    } else {
+                        queue.requeueAfterError(next.remoteId, err.message, MAX_ITEM_ATTEMPTS)
+                    }
+                }
+            } finally {
+                if (queue.onCancelRemoteId === cancelHandler) {
+                    queue.onCancelRemoteId = null
+                }
             }
+            if (retryNeeded) return Result.retry()
         }
 
         return Result.success()

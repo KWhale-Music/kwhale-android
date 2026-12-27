@@ -113,6 +113,7 @@ private fun ArtistTracks(
     var next by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableStateOf(0) }
     val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
@@ -144,14 +145,16 @@ private fun ArtistTracks(
         val cursor = next ?: return
         if (loadingMore) return
         loadingMore = true
+        loadMoreError = null
         scope.launch {
-            runCatching { app.api.artistTracks(artistId, cursor, 50) }
+            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.artistTracks(artistId, cursor, 50) }
                 .onSuccess {
                     items = items + it.items
                     next = it.nextCursor
+                    loadMoreError = null
                 }
-                .onFailure {
-                    snackbarHost?.showSnackbar("Не удалось загрузить ещё")
+                .onFailure { err ->
+                    loadMoreError = readableNetworkError(err, "Не удалось загрузить ещё")
                 }
             loadingMore = false
         }
@@ -220,12 +223,28 @@ private fun ArtistTracks(
         }
         if (next != null) {
             item {
-                LaunchedEffect(next, items.size) { loadMore() }
+                if (loadMoreError == null) {
+                    LaunchedEffect(next, items.size) { loadMore() }
+                }
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(size = 36.dp)
+                    val pageErr = loadMoreError
+                    if (pageErr != null) {
+                        androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            androidx.compose.material3.Text(
+                                text = pageErr,
+                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                            )
+                            androidx.compose.material3.TextButton(onClick = { loadMore() }) {
+                                androidx.compose.material3.Text("Повторить")
+                            }
+                        }
+                    } else {
+                        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(size = 36.dp)
+                    }
                 }
             }
         }
@@ -242,6 +261,7 @@ private fun ArtistAlbums(
     var next by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableStateOf(0) }
     var typeFilter by remember { mutableStateOf("all") }
@@ -273,14 +293,16 @@ private fun ArtistAlbums(
         val cursor = next ?: return
         if (loadingMore) return
         loadingMore = true
+        loadMoreError = null
         scope.launch {
-            runCatching { app.api.artistAlbums(artistId, cursor, 50) }
+            org.dueattendant149.kwhale.util.suspendRunCatching { app.api.artistAlbums(artistId, cursor, 50) }
                 .onSuccess {
                     items = items + it.items
                     next = it.nextCursor
+                    loadMoreError = null
                 }
-                .onFailure {
-                    snackbarHost?.showSnackbar("Не удалось загрузить ещё")
+                .onFailure { err ->
+                    loadMoreError = readableNetworkError(err, "Не удалось загрузить ещё")
                 }
             loadingMore = false
         }
@@ -371,12 +393,28 @@ private fun ArtistAlbums(
         }
         if (next != null) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                LaunchedEffect(next, items.size) { loadMore() }
+                if (loadMoreError == null) {
+                    LaunchedEffect(next, items.size) { loadMore() }
+                }
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(size = 36.dp)
+                    val pageErr = loadMoreError
+                    if (pageErr != null) {
+                        androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            androidx.compose.material3.Text(
+                                text = pageErr,
+                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                            )
+                            androidx.compose.material3.TextButton(onClick = { loadMore() }) {
+                                androidx.compose.material3.Text("Повторить")
+                            }
+                        }
+                    } else {
+                        org.dueattendant149.kwhale.design.KwhaleLoadingIndicator(size = 36.dp)
+                    }
                 }
             }
         }

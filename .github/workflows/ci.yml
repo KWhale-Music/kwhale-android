@@ -17,6 +17,6 @@ jobs:
       - name: Lint
         run: ./gradlew :app:lintDebug
       - name: Unit tests
-        run: ./gradlew :core:network:testDebugUnitTest :app:testDebugUnitTest
+        run: ./gradlew :core:design:testDebugUnitTest :core:network:testDebugUnitTest :core:player:test :app:testDebugUnitTest
       - name: Assemble
         run: ./gradlew :app:assembleDebug

@@ -224,8 +224,13 @@ fun LibraryScreen(
         }
     }
 
-    val displayedTracks = remember(allTracks, trackQuery, selectedSort) {
-        filterAndSortLibraryTracks(allTracks, query = trackQuery, sort = selectedSort)
+    val displayedTracks = remember(allTracks, libState.pendingRemovedTrackIds, trackQuery, selectedSort) {
+        val activeTracks = if (libState.pendingRemovedTrackIds.isEmpty()) {
+            allTracks
+        } else {
+            allTracks.filterNot { it.id in libState.pendingRemovedTrackIds }
+        }
+        filterAndSortLibraryTracks(activeTracks, query = trackQuery, sort = selectedSort)
     }
 
     val playableTracks = remember(displayedTracks, likedOverrides) {

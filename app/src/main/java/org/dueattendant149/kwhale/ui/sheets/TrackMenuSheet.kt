@@ -240,7 +240,7 @@ fun TrackMenuSheet(
                     track = track.toUi(app.api),
                     surface = "track_menu",
                     onChanged = { nowDisliked ->
-                        if (nowDisliked && app.player.state.value.current?.remoteId == track.id) {
+                        if (nowDisliked && app.settings.skipOnDislike && app.player.state.value.current?.remoteId == track.id) {
                             app.player.next()
                         }
                         onMessage(if (nowDisliked) "Трек скрыт из рекомендаций" else "Дизлайк убран")
@@ -324,7 +324,9 @@ fun TrackMenuSheet(
                     track = ui,
                     reason = reason,
                     comment = comment,
-                    positionMs = app.player.state.value.takeIf { it.current?.remoteId == track.id }?.positionMs,
+                    positionMs = app.player.position.value.positionMs.takeIf {
+                        app.player.state.value.current?.remoteId == track.id
+                    },
                     onSaved = {
                         onMessage(
                             if (censorshipReported) "Комментарий сохранён"

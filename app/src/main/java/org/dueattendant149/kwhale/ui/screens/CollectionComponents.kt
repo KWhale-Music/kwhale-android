@@ -304,9 +304,9 @@ internal fun AddTracksSheet(
                         scope.launch {
                             suspendRunCatching { app.api.addPlaylistTracks(playlistId, selected.toList()) }
                                 .onSuccess { playlist ->
-                                    val added = playlist.tracks
-                                        .filter { it.id in selected }
-                                        .ifEmpty { all.filter { it.id in selected } }
+                                    val returnedById = playlist.tracks.associateBy { it.id }
+                                    val allById = all.associateBy { it.id }
+                                    val added = selected.mapNotNull { id -> returnedById[id] ?: allById[id] }
                                     onAdded(added)
                                 }
                                 .onFailure {

@@ -8,8 +8,11 @@ import coil.disk.DiskCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,6 +117,22 @@ class KwhaleApp : Application() {
 
     @Volatile
     var onCacheLimitChanged: (() -> Unit)? = null
+
+    private val _collectionMutations = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val collectionMutations: SharedFlow<String> = _collectionMutations.asSharedFlow()
+
+    fun notifyPlaylistMutated(playlistId: String) {
+        if (::cache.isInitialized) {
+            cache.invalidateCollection("playlist", playlistId)
+            cache.invalidateCollections()
+        }
+        _collectionMutations.tryEmit(playlistId)
+    }
+
+    fun applyPrefetchEnabled(enabled: Boolean) {
+        settings.prefetchEnabled = enabled
+        onCacheLimitChanged?.invoke()
+    }
 
     private val scopeEpoch = java.util.concurrent.atomic.AtomicLong(0L)
 

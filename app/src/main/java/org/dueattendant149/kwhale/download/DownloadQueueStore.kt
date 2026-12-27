@@ -30,6 +30,7 @@ data class DownloadQueueItem(
     val errorMessage: String? = null,
     val replaceExisting: Boolean = false,
     val serverOrigin: String? = null,
+    val quality: String? = null,
 ) {
     fun toUiTrack(): Track = Track(
         id = remoteId.toLongOrNull() ?: remoteId.hashCode().toLong(),
@@ -64,6 +65,12 @@ class DownloadQueueStore(
     private val serializer = ListSerializer(DownloadQueueItem.serializer())
     private val lock = Any()
     private val needsDrain = AtomicBoolean(false)
+
+    @Volatile
+    var onCancelRemoteId: ((String) -> Unit)? = null
+
+    private val _storageError = MutableStateFlow<String?>(null)
+    val storageError: StateFlow<String?> = _storageError.asStateFlow()
 
     @Volatile
     private var activeOrigin: String? = normalizeServerOrigin(initialOrigin)
@@ -134,8 +141,10 @@ class DownloadQueueStore(
         tracks: List<Track>,
         alreadyDownloadedIds: Set<String> = emptySet(),
         replaceExisting: Boolean = false,
+        quality: String? = null,
     ): Int {
         if (tracks.isEmpty()) return 0
+        val normalizedQuality = quality?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         var addedCount = 0
         synchronized(lock) {
             ensureLoadedLocked()
@@ -169,6 +178,7 @@ class DownloadQueueStore(
                             errorMessage = null,
                             replaceExisting = replaceExisting || existing.replaceExisting,
                             serverOrigin = origin,
+                            quality = normalizedQuality ?: existing.quality,
                         )
                         addedCount++
                     }
@@ -184,6 +194,7 @@ class DownloadQueueStore(
                             durationSec = track.durationSec,
                             replaceExisting = replaceExisting,
                             serverOrigin = origin,
+                            quality = normalizedQuality,
                         ),
                     )
                     addedCount++
@@ -320,6 +331,12 @@ class DownloadQueueStore(
         }
     }
 
+    /** Removes [remoteId] and notifies any active [BatchDownloadWorker] to abort it immediately. */
+    fun cancelItem(remoteId: String) {
+        remove(remoteId)
+        onCancelRemoteId?.invoke(remoteId)
+    }
+
     fun clearPending() = synchronized(lock) {
         ensureLoadedLocked()
         val origin = activeOrigin
@@ -399,22 +416,40 @@ class DownloadQueueStore(
         }
     }
 
-    private fun readLocked(): List<DownloadQueueItem> = runCatching {
+    private fun readLocked(): List<DownloadQueueItem> {
         if (!queueFile.isFile) return emptyList()
-        json.decodeFromString(serializer, queueFile.readText())
-    }.getOrElse { emptyList() }
+        return try {
+            json.decodeFromString(serializer, queueFile.readText()).also {
+                _storageError.value = null
+            }
+        } catch (t: Throwable) {
+            val msg = "Не удалось прочитать очередь загрузок: ${t.message ?: t::class.java.simpleName}"
+            _storageError.value = msg
+            runCatching {
+                val backup = File(queueFile.parentFile, "${queueFile.name}.corrupt.${System.currentTimeMillis()}")
+                queueFile.copyTo(backup, overwrite = true)
+            }
+            runCatching { android.util.Log.e("KWhaleDLQ", msg, t) }
+            emptyList()
+        }
+    }
 
     private fun persistAllLocked(list: List<DownloadQueueItem>) {
         allItems = list
         publishActiveLocked()
-        runCatching {
+        try {
             queueFile.parentFile?.mkdirs()
             val tmp = File(queueFile.parentFile, "${queueFile.name}.tmp")
             tmp.writeText(json.encodeToString(serializer, list))
             if (!tmp.renameTo(queueFile)) {
-                queueFile.delete()
-                tmp.renameTo(queueFile)
+                tmp.copyTo(queueFile, overwrite = true)
+                tmp.delete()
             }
+            _storageError.value = null
+        } catch (t: Throwable) {
+            val msg = "Не удалось сохранить очередь загрузок: ${t.message ?: t::class.java.simpleName}"
+            _storageError.value = msg
+            runCatching { android.util.Log.e("KWhaleDLQ", msg, t) }
         }
     }
 }

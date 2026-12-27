@@ -311,7 +311,8 @@ fun SettingsScreen(
                 shape = groupedItemShape(6, 8),
                 onCheckedChange = {
                     prefetchEnabled = it
-                    settings.prefetchEnabled = it
+                    (context.applicationContext as? org.dueattendant149.kwhale.KwhaleApp)?.applyPrefetchEnabled(it)
+                        ?: run { settings.prefetchEnabled = it }
                 },
             )
             ExpressiveSettingsRow(

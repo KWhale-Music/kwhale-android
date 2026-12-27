@@ -104,12 +104,36 @@ fun LibraryAllScreen(
         loading = true
         error = null
         suspendRunCatching {
+            suspend fun fetchAllPlaylists(): List<Playlist> {
+                val out = mutableListOf<Playlist>()
+                var cursor: String? = null
+                repeat(50) {
+                    val page = app.api.libraryPlaylists(cursor = cursor, limit = 100)
+                    out.addAll(page.items)
+                    val next = page.nextCursor
+                    if (next == null || next == cursor || page.items.isEmpty()) return out.distinctBy { it.id }
+                    cursor = next
+                }
+                return out.distinctBy { it.id }
+            }
+            suspend fun fetchAllAlbums(): List<Album> {
+                val out = mutableListOf<Album>()
+                var cursor: String? = null
+                repeat(50) {
+                    val page = app.api.libraryAlbums(cursor = cursor, limit = 100)
+                    out.addAll(page.items)
+                    val next = page.nextCursor
+                    if (next == null || next == cursor || page.items.isEmpty()) return out.distinctBy { it.id }
+                    cursor = next
+                }
+                return out.distinctBy { it.id }
+            }
             when (kind) {
-                "playlists" -> playlists = app.api.libraryPlaylists(limit = 100).items
-                "albums" -> albums = app.api.libraryAlbums(limit = 100).items
+                "playlists" -> playlists = fetchAllPlaylists()
+                "albums" -> albums = fetchAllAlbums()
                 else -> {
-                    playlists = app.api.libraryPlaylists(limit = 100).items
-                    albums = app.api.libraryAlbums(limit = 100).items
+                    playlists = fetchAllPlaylists()
+                    albums = fetchAllAlbums()
                 }
             }
         }.onFailure { err ->

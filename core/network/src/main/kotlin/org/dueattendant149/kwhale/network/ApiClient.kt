@@ -222,7 +222,16 @@ class ApiClient(
             }
             if (!tmp.renameTo(target)) {
                 target.delete()
-                tmp.renameTo(target)
+                if (!tmp.renameTo(target)) {
+                    try {
+                        tmp.copyTo(target, overwrite = true)
+                    } finally {
+                        tmp.delete()
+                    }
+                }
+            }
+            if (!target.isFile || target.length() == 0L) {
+                throw IOException("Не удалось сохранить загруженный файл: ${target.name}")
             }
             target
         }

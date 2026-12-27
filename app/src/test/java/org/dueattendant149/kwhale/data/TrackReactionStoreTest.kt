@@ -289,4 +289,69 @@ class TrackReactionStoreTest {
         assertTrue(store.likedOverrides.value.isEmpty())
         assertTrue(store.censorshipOverrides.value.isEmpty())
     }
+
+    @Test
+    fun rapidToggleLikeSerializesAndIgnoresStaleErrorRollback() = runTest {
+        val gateway = object : ReactionGateway {
+            val calls = mutableListOf<String>()
+            var failFirst = true
+            override suspend fun like(trackId: String) {
+                calls += "like:$trackId"
+                if (failFirst) {
+                    failFirst = false
+                    throw IOException("stale fail")
+                }
+            }
+            override suspend fun unlike(trackId: String) { calls += "unlike:$trackId" }
+            override suspend fun dislike(trackId: String) {}
+            override suspend fun undislike(trackId: String) {}
+            override suspend fun reportCensorship(
+                trackId: String,
+                positionMs: Long?,
+                reason: String,
+                comment: String?,
+            ): CensorshipReportResponse = CensorshipReportResponse(ok = true, reportId = "r", status = "pending")
+            override suspend fun cancelCensorshipReport(trackId: String) {}
+            override fun emitLike(track: Track, surface: String) {}
+            override fun emitUnlike(track: Track, surface: String) {}
+            override fun emitDislike(track: Track, surface: String) {}
+        }
+        val store = TrackReactionStore(
+            gateway = gateway,
+            scope = TestScope(StandardTestDispatcher(testScheduler)),
+        )
+        val track = sampleTrack(isLiked = false)
+
+        // Rapid double-tap: like (v1) then unlike (v2).
+        store.toggleLike(track, surface = "player")
+        store.toggleLike(track, surface = "player")
+        advanceUntilIdle()
+
+        // Only final intent (unlike) is dispatched; stale v1 failure does not clobber v2.
+        assertEquals(listOf("unlike:tr-1"), gateway.calls)
+        assertFalse(store.isLiked("tr-1", false))
+    }
+
+    @Test
+    fun updateCensorshipReportRollsBackFlagOnFailure() = runTest {
+        val gateway = FakeReactionGateway().apply { failReport = IOException("500") }
+        val store = TrackReactionStore(
+            gateway = gateway,
+            scope = TestScope(StandardTestDispatcher(testScheduler)),
+        )
+        val errors = mutableListOf<String>()
+        val track = sampleTrack(isCensorshipReported = false)
+
+        store.updateCensorshipReport(
+            track = track,
+            reason = "censored",
+            comment = "bleep",
+            positionMs = 1000L,
+            onError = { errors += it },
+        )
+        advanceUntilIdle()
+
+        assertFalse(store.isCensorshipReported("tr-1", false))
+        assertEquals(listOf("500"), errors)
+    }
 }

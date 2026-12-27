@@ -24,8 +24,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,6 +37,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.dueattendant149.kwhale.design.KwhaleLoadingIndicator
 import org.dueattendant149.kwhale.update.AppUpdater
@@ -124,15 +131,74 @@ fun AppUpdateDialog(updater: AppUpdater, currentVersionName: String) {
 
         is AppUpdater.State.ReadyToInstall -> {
             val file = s.file
+            val lifecycleOwner = LocalLifecycleOwner.current
+            var awaitingPermission by remember(file) {
+                mutableStateOf(activity != null && !AppUpdater.canInstallPackages(activity))
+            }
             LaunchedEffect(file) {
-                if (activity != null) {
-                    if (AppUpdater.canInstallPackages(activity)) {
-                        AppUpdater.install(activity, file)
-                    } else {
-                        AppUpdater.openInstallPermissionSettings(activity)
+                if (activity == null) {
+                    updater.dismiss()
+                } else if (AppUpdater.canInstallPackages(activity)) {
+                    AppUpdater.install(activity, file)
+                    updater.dismiss()
+                } else {
+                    awaitingPermission = true
+                    AppUpdater.openInstallPermissionSettings(activity)
+                }
+            }
+            DisposableEffect(lifecycleOwner, file, activity) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME && activity != null) {
+                        if (AppUpdater.canInstallPackages(activity)) {
+                            awaitingPermission = false
+                            AppUpdater.install(activity, file)
+                            updater.dismiss()
+                        }
                     }
                 }
-                updater.dismiss()
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+            if (awaitingPermission) {
+                AlertDialog(
+                    onDismissRequest = { updater.dismiss() },
+                    shape = ExpressiveDialogShape,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    icon = { UpdateDialogIconBadge(Icons.Rounded.SystemUpdate) },
+                    title = {
+                        Text(
+                            "Разрешите установку",
+                            style = MaterialTheme.typography.headlineSmallEmphasized,
+                        )
+                    },
+                    text = {
+                        Text(
+                            "Чтобы установить скачанное обновление, разрешите установку из этого источника в настройках.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            shape = CircleShape,
+                            onClick = {
+                                if (activity != null) {
+                                    if (AppUpdater.canInstallPackages(activity)) {
+                                        AppUpdater.install(activity, file)
+                                        updater.dismiss()
+                                    } else {
+                                        AppUpdater.openInstallPermissionSettings(activity)
+                                    }
+                                }
+                            },
+                        ) { Text(if (activity != null && AppUpdater.canInstallPackages(activity)) "Установить" else "Настройки") }
+                    },
+                    dismissButton = {
+                        FilledTonalButton(shape = CircleShape, onClick = { updater.dismiss() }) {
+                            Text("Отмена")
+                        }
+                    },
+                )
             }
         }
 

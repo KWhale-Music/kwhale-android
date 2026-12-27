@@ -32,15 +32,29 @@ internal suspend fun uploadAudioTrackFromUri(
     val resolver = context.contentResolver
     val display = withContext(Dispatchers.IO) {
         runCatching {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    val name = if (nameIdx >= 0 && !cursor.isNull(nameIdx)) cursor.getString(nameIdx) else null
+                    val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else -1L
+                    name to size
+                } else {
+                    null
+                }
             }
         }.getOrNull()
-    }?.takeIf { it.isNotBlank() }
+    }
+    val maxBytes = app.maxUploadBytes
+    val knownSize = display?.second ?: -1L
+    if (knownSize > 0L) {
+        validateUploadSize(knownSize, maxBytes)
+    }
+    val fileName = display?.first?.takeIf { it.isNotBlank() }
         ?: uri.lastPathSegment?.substringAfterLast('/')
         ?: "upload.mp3"
 
-    val ext = display.substringAfterLast('.', "mp3")
+    val ext = fileName.substringAfterLast('.', "mp3")
         .replace(Regex("[^A-Za-z0-9]"), "")
         .ifBlank { "mp3" }
     val mimeType = resolver.getType(uri)?.takeIf { it.startsWith("audio/") } ?: mimeForExt(ext)
@@ -48,15 +62,27 @@ internal suspend fun uploadAudioTrackFromUri(
     return try {
         withContext(Dispatchers.IO) {
             resolver.openInputStream(uri)?.use { input ->
-                temp.outputStream().use { output -> input.copyTo(output) }
+                temp.outputStream().use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    var copied = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        copied += n
+                        if (maxBytes > 0L && copied > maxBytes) {
+                            validateUploadSize(copied, maxBytes)
+                        }
+                        output.write(buf, 0, n)
+                    }
+                }
             } ?: error("Не удалось прочитать файл")
         }
-        validateUploadSize(temp.length(), app.maxUploadBytes)
+        validateUploadSize(temp.length(), maxBytes)
         val uploaded = try {
             app.api.uploadTrack(
                 file = temp,
                 mimeType = mimeType,
-                title = display.substringBeforeLast('.').ifBlank { display },
+                title = fileName.substringBeforeLast('.').ifBlank { fileName },
             )
         } catch (err: ApiException) {
             if (err.statusCode == 413) {

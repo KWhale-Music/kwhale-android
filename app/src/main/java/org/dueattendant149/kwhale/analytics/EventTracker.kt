@@ -34,7 +34,9 @@ class EventTracker(
     private val flushing = AtomicBoolean(false)
     private val diskLock = Any()
     private var flushDebounceJob: Job? = null
+    private var retryJob: Job? = null
     private var diskSaveJob: Job? = null
+    private var consecutiveFailures = 0
     private val diskFile: File? = storageDir?.let { File(it, "pending_events.json") }
     private val json = Json {
         ignoreUnknownKeys = true
@@ -224,9 +226,21 @@ class EventTracker(
         }
     }
 
+    private fun scheduleRetry() {
+        retryJob?.cancel()
+        val shift = minOf(consecutiveFailures - 1, 4).coerceAtLeast(0)
+        val delayMs = minOf(BASE_RETRY_DELAY_MS * (1L shl shift), MAX_RETRY_DELAY_MS)
+        retryJob = scope.launch {
+            delay(delayMs)
+            flush()
+        }
+    }
+
     fun close() {
         flushDebounceJob?.cancel()
         flushDebounceJob = null
+        retryJob?.cancel()
+        retryJob = null
         diskSaveJob?.cancel()
         diskSaveJob = null
         saveToDiskSync()
@@ -235,8 +249,11 @@ class EventTracker(
     fun clearPendingAndReset() {
         flushDebounceJob?.cancel()
         flushDebounceJob = null
+        retryJob?.cancel()
+        retryJob = null
         diskSaveJob?.cancel()
         diskSaveJob = null
+        consecutiveFailures = 0
         synchronized(diskLock) {
             pending.clear()
             playbackId = null
@@ -246,26 +263,49 @@ class EventTracker(
         }
     }
 
+    /** Drops queued playback-history events after the user clears listening history. */
+    fun dropPlaybackHistoryEvents() {
+        synchronized(diskLock) {
+            val kept = pending.filterNot { it.type in PLAYBACK_HISTORY_EVENT_TYPES }
+            if (kept.size != pending.size) {
+                pending.clear()
+                pending.addAll(kept)
+                saveToDiskSync()
+            }
+        }
+    }
+
     fun flushNow() = flush()
 
     fun flush() {
         flushDebounceJob?.cancel()
         flushDebounceJob = null
+        retryJob?.cancel()
+        retryJob = null
         if (pending.isEmpty() || api.session() == null) return
         if (!flushing.compareAndSet(false, true)) return
         scope.launch {
+            var failed = false
             try {
                 while (pending.isNotEmpty() && api.session() != null) {
                     val batchLimit = batchSizeProvider().coerceIn(1, MAX_SEND_BATCH_SIZE)
                     val batch = pending.toList().take(batchLimit)
                     if (batch.isEmpty()) break
                     val ok = suspendRunCatching { api.sendEvents(batch) }.isSuccess
-                    if (!ok) break
+                    if (!ok) {
+                        failed = true
+                        consecutiveFailures += 1
+                        break
+                    }
+                    consecutiveFailures = 0
                     pending.removeAll(batch.toSet())
                     saveToDiskSync()
                 }
             } finally {
                 flushing.set(false)
+                if (failed && pending.isNotEmpty() && api.session() != null) {
+                    scheduleRetry()
+                }
             }
         }
     }
@@ -313,6 +353,17 @@ class EventTracker(
         const val MAX_SEND_BATCH_SIZE = 200
         const val FLUSH_BATCH_THRESHOLD = 10
         const val FLUSH_DEBOUNCE_MS = 7_000L
+        const val BASE_RETRY_DELAY_MS = 15_000L
+        const val MAX_RETRY_DELAY_MS = 300_000L
+        val PLAYBACK_HISTORY_EVENT_TYPES = setOf(
+            "play",
+            "pause",
+            "resume",
+            "seek",
+            "skip",
+            "complete",
+            "repeat",
+        )
         val VALID_SURFACES = setOf(
             "home",
             "search",

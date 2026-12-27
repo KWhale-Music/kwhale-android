@@ -134,29 +134,34 @@ fun ProfileScreen(
             loading = false
             return@LaunchedEffect
         }
-        org.dueattendant149.kwhale.util.suspendRunCatching { app.api.me() }.onSuccess { me ->
+        val meRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.me() }.onSuccess { me ->
             name = me.displayName
             email = me.email.orEmpty()
             avatar = me.avatar
                 ?.takeIf { it.id.isNotBlank() && it.id != "placeholder" }
                 ?.let { app.api.imageUrl(it.id) }
         }
-        trackCount = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.libraryTracks(limit = 1).total }.getOrNull() ?: trackCount
-        playlistCount = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.libraryPlaylists(limit = 1).total }.getOrNull() ?: playlistCount
-        enrichments = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.enrichments().items }.getOrDefault(enrichments)
-        app.cache.write(
-            ContentCache.PROFILE,
-            ProfileSnapshot.serializer(),
-            ProfileSnapshot(
-                name = name,
-                email = email,
-                avatar = avatar,
-                trackCount = trackCount,
-                playlistCount = playlistCount,
-                downloadCount = downloadCount,
-                enrichments = enrichments,
-            ),
-        )
+        val tracksRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.libraryTracks(limit = 1).total }
+            .onSuccess { total -> if (total != null) trackCount = total }
+        val playlistsRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.libraryPlaylists(limit = 1).total }
+            .onSuccess { total -> if (total != null) playlistCount = total }
+        val enrichRes = org.dueattendant149.kwhale.util.suspendRunCatching { app.api.enrichments().items }
+            .onSuccess { enrichments = it }
+        if (meRes.isSuccess && (tracksRes.isSuccess || playlistsRes.isSuccess || enrichRes.isSuccess)) {
+            app.cache.write(
+                ContentCache.PROFILE,
+                ProfileSnapshot.serializer(),
+                ProfileSnapshot(
+                    name = name,
+                    email = email,
+                    avatar = avatar,
+                    trackCount = trackCount,
+                    playlistCount = playlistCount,
+                    downloadCount = downloadCount,
+                    enrichments = enrichments,
+                ),
+            )
+        }
         loading = false
     }
 
