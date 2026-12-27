@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MusicNote
@@ -898,6 +899,11 @@ private fun moodBadgeStyle(mix: Mix, dark: Boolean): MoodBadgeStyle {
             icon = Icons.Rounded.NightsStay,
             bg = if (dark) Color(0xFF282152) else Color(0xFFE0DCFF),
             fg = if (dark) Color(0xFFCFC6FF) else Color(0xFF291C66),
+        )
+        "drive" in key || "дорог" in key -> MoodBadgeStyle(
+            icon = Icons.Rounded.DirectionsCar,
+            bg = if (dark) Color(0xFF103F3C) else Color(0xFFC8F3EE),
+            fg = if (dark) Color(0xFF9BECE3) else Color(0xFF004F4A),
         )
         "драйв" in key || "энерг" in key || "тренир" in key || "gym" in key || "workout" in key -> MoodBadgeStyle(
             icon = Icons.Rounded.Bolt,
