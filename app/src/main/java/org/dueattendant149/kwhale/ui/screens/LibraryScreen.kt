@@ -543,6 +543,7 @@ fun LibraryScreen(
                             }
                         },
                         onOverflow = { onTrackMenu(track) },
+                        downloadStatus = downloadStatuses[track.id],
                         modifier = Modifier.animateItem(),
                     )
                 }

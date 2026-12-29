@@ -31,6 +31,7 @@ data class LibraryState(
     val playlists: List<ApiPlaylist> = emptyList(),
     val albums: List<ApiAlbum> = emptyList(),
     val totalTracks: Int = 0,
+    val serverTotalTracks: Int = 0,
     val syncedAtMs: Long = 0L,
     val lastCheckedAtMs: Long = 0L,
     val revision: String? = null,
@@ -39,6 +40,7 @@ data class LibraryState(
     val hasCompleteSync: Boolean = false,
     val tracksStale: Boolean = false,
     val collectionsStale: Boolean = false,
+    val pendingAddedTrackIds: Set<String> = emptySet(),
     val pendingRemovedTrackIds: Set<String> = emptySet(),
     val isInitialLoading: Boolean = true,
     val isSyncing: Boolean = false,
@@ -227,6 +229,7 @@ class LibraryRepository(
                     playlists = snapshot.playlists,
                     albums = snapshot.albums,
                     totalTracks = maxOf(snapshot.totalTracks, snapshot.tracks.size),
+                    serverTotalTracks = snapshot.totalTracks.takeIf { it > 0 } ?: snapshot.tracks.size,
                     syncedAtMs = snapshot.syncedAtMs,
                     revision = snapshot.revision,
                     tracksRevision = snapshot.tracksRevision,
@@ -285,7 +288,14 @@ class LibraryRepository(
                 val (playlists, albums) = fetchCollections(api)
                 if (clearEpoch != clearEpochBefore) return@withLock Result.success(Unit)
                 if (localMutationEpoch == epochBefore) {
-                    _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
+                    _state.update {
+                        it.copy(
+                            playlists = playlists,
+                            albums = albums,
+                            isSyncing = force || latest.tracks.isEmpty(),
+                            syncError = null,
+                        )
+                    }
                 }
 
                 val pageResult = paginateAllTracks(api, latest.tracks.isNotEmpty())
@@ -421,14 +431,17 @@ class LibraryRepository(
             return Result.success(Unit)
         }
 
-        val cleanedExisting = if (latest.pendingRemovedTrackIds.isEmpty()) {
+        val baselineExisting = if (latest.pendingRemovedTrackIds.isEmpty() && latest.pendingAddedTrackIds.isEmpty()) {
             latest.tracks
         } else {
-            latest.tracks.filterNot { it.id in latest.pendingRemovedTrackIds }
+            latest.tracks.filterNot {
+                it.id in latest.pendingRemovedTrackIds || it.id in latest.pendingAddedTrackIds
+            }
         }
+        val baselineTotal = latest.serverTotalTracks.takeIf { it > 0 } ?: baselineExisting.size
         val merged = tryIncrementalHeadMerge(
-            existing = cleanedExisting,
-            existingServerTotal = latest.totalTracks,
+            existing = baselineExisting,
+            existingServerTotal = baselineTotal,
             page1 = page1.items,
             newServerTotal = reported,
         )
@@ -448,7 +461,14 @@ class LibraryRepository(
 
         if (clearEpoch != clearEpochBefore) return Result.success(Unit)
         if (localMutationEpoch == epochBefore) {
-            _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
+            _state.update {
+                it.copy(
+                    playlists = playlists,
+                    albums = albums,
+                    isSyncing = false,
+                    syncError = null,
+                )
+            }
         }
         val pageResult = paginateAllTracks(api, hasCachedTracks = true, firstPage = page1)
         commitSnapshot(
@@ -512,14 +532,17 @@ class LibraryRepository(
             return Result.success(Unit)
         }
 
-        val cleanedExisting = if (latest.pendingRemovedTrackIds.isEmpty()) {
+        val fallbackBaseline = if (latest.pendingRemovedTrackIds.isEmpty() && latest.pendingAddedTrackIds.isEmpty()) {
             latest.tracks
         } else {
-            latest.tracks.filterNot { it.id in latest.pendingRemovedTrackIds }
+            latest.tracks.filterNot {
+                it.id in latest.pendingRemovedTrackIds || it.id in latest.pendingAddedTrackIds
+            }
         }
+        val fallbackBaselineTotal = latest.serverTotalTracks.takeIf { it > 0 } ?: fallbackBaseline.size
         val merged = tryIncrementalHeadMerge(
-            existing = cleanedExisting,
-            existingServerTotal = latest.totalTracks,
+            existing = fallbackBaseline,
+            existingServerTotal = fallbackBaselineTotal,
             page1 = page1.items,
             newServerTotal = reported,
         )
@@ -539,7 +562,14 @@ class LibraryRepository(
 
         if (clearEpoch != clearEpochBefore) return Result.success(Unit)
         if (localMutationEpoch == epochBefore) {
-            _state.update { it.copy(playlists = playlists, albums = albums, isSyncing = true, syncError = null) }
+            _state.update {
+                it.copy(
+                    playlists = playlists,
+                    albums = albums,
+                    isSyncing = latest.tracks.isEmpty(),
+                    syncError = null,
+                )
+            }
         }
         val pageResult = paginateAllTracks(api, hasCachedTracks = latest.tracks.isNotEmpty(), firstPage = page1)
         commitSnapshot(
@@ -655,6 +685,7 @@ class LibraryRepository(
                 playlists = playlists,
                 albums = albums,
                 totalTracks = totalTracks,
+                serverTotalTracks = totalTracks,
                 syncedAtMs = now,
                 lastCheckedAtMs = now,
                 revision = revision?.revision,
@@ -663,6 +694,7 @@ class LibraryRepository(
                 hasCompleteSync = hasCompleteSync,
                 tracksStale = false,
                 collectionsStale = false,
+                pendingAddedTrackIds = emptySet(),
                 pendingRemovedTrackIds = emptySet(),
                 isInitialLoading = false,
                 isSyncing = false,
@@ -713,8 +745,10 @@ class LibraryRepository(
     fun onTrackUploaded(track: ApiTrack) {
         localMutationEpoch++
         _state.update { current ->
+            val hadTrack = current.tracks.any { it.id == track.id }
             val merged = (listOf(track) + current.tracks.filterNot { it.id == track.id })
             val nextTotal = maxOf(current.totalTracks + 1, merged.size)
+            val nextPendingAdded = if (!hadTrack) current.pendingAddedTrackIds + track.id else current.pendingAddedTrackIds
             val snapshot = LibrarySnapshot(
                 tracks = merged,
                 playlists = current.playlists,
@@ -733,6 +767,7 @@ class LibraryRepository(
                 lastCheckedAtMs = 0L,
                 revision = null,
                 tracksRevision = null,
+                pendingAddedTrackIds = nextPendingAdded,
                 isInitialLoading = false,
             )
         }
@@ -750,9 +785,14 @@ class LibraryRepository(
                 else ->
                     current.tracks.map { if (it.id == remoteId) it.copy(isLiked = false) else it }
             }
+            val nextPendingAdded = when {
+                liked && !hadTrack && track != null -> current.pendingAddedTrackIds + remoteId
+                !liked -> current.pendingAddedTrackIds - remoteId
+                else -> current.pendingAddedTrackIds
+            }
             val nextPendingRemoved = when {
                 liked -> current.pendingRemovedTrackIds - remoteId
-                hadTrack -> current.pendingRemovedTrackIds + remoteId
+                hadTrack && remoteId !in current.pendingAddedTrackIds -> current.pendingRemovedTrackIds + remoteId
                 else -> current.pendingRemovedTrackIds
             }
             val nextTotal = when {
@@ -779,6 +819,7 @@ class LibraryRepository(
                 lastCheckedAtMs = 0L,
                 revision = null,
                 tracksRevision = null,
+                pendingAddedTrackIds = nextPendingAdded,
                 pendingRemovedTrackIds = nextPendingRemoved,
             )
         }
@@ -801,6 +842,6 @@ class LibraryRepository(
 
     companion object {
         const val PAGE_SIZE = 100
-        const val DEFAULT_CHECK_COOLDOWN_MS = 10_000L
+        const val DEFAULT_CHECK_COOLDOWN_MS = 60_000L
     }
 }

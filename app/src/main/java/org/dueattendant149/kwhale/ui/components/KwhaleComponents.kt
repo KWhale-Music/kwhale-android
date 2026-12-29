@@ -39,13 +39,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -582,6 +586,7 @@ fun TrackRow(
     showLikeButton: Boolean = true,
     groupedShape: Shape? = null,
     onArtistClick: (() -> Unit)? = null,
+    downloadStatus: org.dueattendant149.kwhale.download.TrackDownloadStatus? = null,
 ) {
     val titleColor = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     val interaction = remember { MutableInteractionSource() }
@@ -689,6 +694,52 @@ fun TrackRow(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
+                    }
+                    when (downloadStatus) {
+                        is org.dueattendant149.kwhale.download.TrackDownloadStatus.Downloaded -> {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.DownloadDone,
+                                contentDescription = "Скачано",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        org.dueattendant149.kwhale.download.TrackDownloadStatus.Queued -> {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = "В очереди загрузки",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        is org.dueattendant149.kwhale.download.TrackDownloadStatus.Downloading -> {
+                            Spacer(Modifier.width(6.dp))
+                            CircularProgressIndicator(
+                                progress = { (downloadStatus.progressPercent / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "${downloadStatus.progressPercent}%",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                        }
+                        org.dueattendant149.kwhale.download.TrackDownloadStatus.Failed -> {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = "Ошибка загрузки",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        else -> Unit
                     }
                 }
             }

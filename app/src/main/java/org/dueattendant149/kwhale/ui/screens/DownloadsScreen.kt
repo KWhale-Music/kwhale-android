@@ -49,6 +49,7 @@ import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.download.Downloads
 import org.dueattendant149.kwhale.download.TrackDownloadStatus
+import org.dueattendant149.kwhale.download.TrackDownloader
 import org.dueattendant149.kwhale.model.Track
 import org.dueattendant149.kwhale.ui.components.CoverArt
 import org.dueattendant149.kwhale.ui.components.EmptyState
@@ -149,6 +150,53 @@ fun DownloadsScreen(
             ),
         ) {
             if (activeDownloads.isNotEmpty()) {
+                item {
+                    val currentDownloading = activeDownloads.firstOrNull {
+                        it.status is TrackDownloadStatus.Downloading
+                    }
+                    val totalTracked = (items.size + activeDownloads.size).coerceAtLeast(1)
+                    val overallProgress = items.size.toFloat() / totalTracked
+                    val waitingForWifi = app.settings.downloadWifiOnly &&
+                        !TrackDownloader.isNetworkConnected(context, requireUnmetered = true)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 6.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                text = when (val st = currentDownloading?.status) {
+                                    is TrackDownloadStatus.Downloading ->
+                                        "Скачивается: ${currentDownloading.track?.title ?: "трек"} (${st.progressPercent}%)"
+                                    else -> "В очереди: ${activeDownloads.size}"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = buildString {
+                                    append("Скачано ${items.size} · в очереди ${activeDownloads.size}")
+                                    if (waitingForWifi) append(" · ожидание Wi-Fi")
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            KwhaleLinearProgress(progress = { overallProgress.coerceIn(0f, 1f) })
+                        }
+                    }
+                }
                 item {
                     SectionHeader("Загружаются (${activeDownloads.size})")
                 }

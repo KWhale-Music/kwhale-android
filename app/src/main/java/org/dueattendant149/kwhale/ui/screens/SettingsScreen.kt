@@ -50,6 +50,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.dueattendant149.kwhale.BuildConfig
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.data.toUi
 import org.dueattendant149.kwhale.design.KwhaleSpacing
 import org.dueattendant149.kwhale.design.LocalMiniPlayerBottomPadding
 import org.dueattendant149.kwhale.download.Downloads
@@ -271,14 +272,19 @@ fun SettingsScreen(
                 onClick = { showDownloadQualitySheet = true },
             )
             ExpressiveSettingsRow(
-                title = "Лимит кэша",
-                subtitle = if (cacheLimitMb <= 0) "Отключён" else "$cacheLimitMb МБ (автоограничение ≤15% свободного места)",
+                title = "Лимит кэша стриминга",
+                subtitle = if (cacheLimitMb <= 0) {
+                    "Отключён · скачанные треки без лимита"
+                } else {
+                    "$cacheLimitMb МБ · только кэш стримов, загрузки без лимита"
+                },
                 icon = Icons.Rounded.Storage,
                 shape = groupedItemShape(2, 8),
                 onClick = { showCacheLimitSheet = true },
             )
             ExpressiveSettingsRow(
                 title = "Загрузки",
+                subtitle = "Скачанные треки (без лимита по объёму)",
                 icon = Icons.Rounded.CloudDownload,
                 shape = groupedItemShape(3, 8),
                 onClick = onDownloads,
@@ -288,9 +294,27 @@ fun SettingsScreen(
                 subtitle = "Сохранять новые любимые треки в память устройства",
                 checked = autoDownloadLikes,
                 shape = groupedItemShape(4, 8),
-                onCheckedChange = {
-                    autoDownloadLikes = it
-                    settings.autoDownloadLikes = it
+                onCheckedChange = { enabled ->
+                    autoDownloadLikes = enabled
+                    settings.autoDownloadLikes = enabled
+                    if (enabled) {
+                        scope.launch {
+                            app.library.preloadFromDisk()
+                            if (app.library.state.value.tracks.isEmpty()) {
+                                app.library.ensureSynced(force = false)
+                            }
+                            val libState = app.library.state.value
+                            val likedTracks = libState.tracks
+                                .filterNot { it.id in libState.pendingRemovedTrackIds }
+                                .map { it.toUi(app.api) }
+                            if (likedTracks.isEmpty()) return@launch
+                            val queued = Downloads.enqueueAll(context, likedTracks)
+                            snackbar?.showSnackbar(
+                                if (queued > 0) "В очередь добавлено $queued любимых треков"
+                                else "Все любимые треки уже скачаны",
+                            )
+                        }
+                    }
                 },
             )
             ExpressiveToggleRow(
@@ -465,7 +489,8 @@ fun SettingsScreen(
 
     if (showCacheLimitSheet) {
         ExpressiveChoiceSheet(
-            title = "Лимит кэша",
+            title = "Лимит кэша стриминга",
+            subtitle = "Ограничивает только временный буфер прослушивания. Скачанные треки в «Загрузках» не ограничиваются.",
             selectedKey = cacheLimitMb,
             options = listOf(512, 1024, 2048, 4096, 8192, 0).map { mb ->
                 ExpressiveChoiceOption(

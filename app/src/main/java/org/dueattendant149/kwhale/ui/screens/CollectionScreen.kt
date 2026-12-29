@@ -834,6 +834,7 @@ fun CollectionScreen(
                             },
                             onOverflow = { onTrackMenu(track) },
                             number = if (kind == "album") index + 1 else null,
+                            downloadStatus = downloadStatuses[track.id],
                             modifier = Modifier.animateItem(),
                             onArtistClick = {
                                 track.primaryArtistId()

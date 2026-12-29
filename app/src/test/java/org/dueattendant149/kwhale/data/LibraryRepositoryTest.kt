@@ -404,4 +404,41 @@ class LibraryRepositoryTest {
         repo.preloadFromDisk()
         assertEquals(listOf("2"), repo.state.value.tracks.map { it.id })
     }
+
+    @Test
+    fun `onTrackLiked merges via single page1 request without full pagination`() = runBlocking {
+        val cachedTracks = (1..120).map { apiTrack(it.toString()) }
+        val store = InMemoryLibraryStore(
+            LibrarySnapshot(
+                tracks = cachedTracks,
+                totalTracks = 120,
+                syncedAtMs = fakeNowMs,
+                revision = "rev_1",
+                tracksRevision = "trk_1",
+                collectionsRevision = "col_1",
+                hasCompleteSync = true,
+            ),
+        )
+        val repo = createRepo(store, cooldownMs = 60_000L)
+        repo.preloadFromDisk()
+        repo.onTrackLiked(apiTrack("999", liked = true), "999", liked = true)
+
+        val page1Items = (listOf("999") + (1..99).map { it.toString() }).joinToString(",") { trackJson(it) }
+        enqueue(
+            """{"revision":"rev_2","tracksRevision":"trk_2","collectionsRevision":"col_1","totalTracks":121,"playlistCount":0,"albumCount":0}""",
+        )
+        enqueue(
+            """{"items":[$page1Items],"nextCursor":"eyJvZmZzZXQiOjEwMH0=","total":121}""",
+        )
+
+        val res = repo.ensureSynced(force = false)
+        assertTrue(res.isSuccess)
+        assertEquals(
+            listOf("/v1/library/revision", "/v1/library/tracks?limit=100&sort=default"),
+            requestPaths(),
+        )
+        assertEquals(121, repo.state.value.tracks.size)
+        assertEquals(121, repo.state.value.serverTotalTracks)
+        assertTrue(repo.state.value.pendingAddedTrackIds.isEmpty())
+    }
 }
