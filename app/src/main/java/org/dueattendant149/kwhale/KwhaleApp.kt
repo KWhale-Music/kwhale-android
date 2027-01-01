@@ -156,7 +156,11 @@ class KwhaleApp : Application() {
             deferLoad = true,
             initialOrigin = settings.apiBaseUrl,
         )
-        downloadQueue.hydrateAsync(appScope)
+        downloadQueue.hydrateAsync(appScope) {
+            if (downloadQueue.pendingCount() > 0) {
+                Downloads.ensureWorkerRunning(this)
+            }
+        }
         widgetSnapshot = PlayerSnapshotStore(this)
         replacedTracks = ReplacedTrackStore(this)
         initApiAndEvents(settings.apiBaseUrl)

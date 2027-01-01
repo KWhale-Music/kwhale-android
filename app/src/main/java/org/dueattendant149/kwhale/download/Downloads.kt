@@ -1,5 +1,6 @@
 package org.dueattendant149.kwhale.download
 
+import android.app.NotificationManager
 import android.content.Context
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
@@ -28,6 +29,7 @@ object Downloads {
         context: Context,
         tracks: List<Track>,
         replaceExisting: Boolean = false,
+        quality: String? = null,
     ): Int {
         if (tracks.isEmpty()) return 0
         val app = context.applicationContext as KwhaleApp
@@ -41,7 +43,7 @@ object Downloads {
             tracks = tracks,
             alreadyDownloadedIds = downloadedIds,
             replaceExisting = replaceExisting,
-            quality = app.settings.downloadQuality.lowercase(),
+            quality = (quality ?: app.settings.downloadQuality).lowercase(),
         )
         if (queued > 0) {
             scheduleWorker(context, wifiOnly = app.settings.downloadWifiOnly, replaceConstraints = false)
@@ -54,7 +56,7 @@ object Downloads {
      * (so leaving the calling screen never cancels it) and enqueues every track
      * that is not already downloaded on disk.
      */
-    suspend fun enqueueAllLiked(app: KwhaleApp): Result<Int> =
+    suspend fun enqueueAllLiked(app: KwhaleApp, quality: String? = null): Result<Int> =
         app.appScope.async(Dispatchers.IO) {
             suspendRunCatching {
                 val collected = mutableListOf<org.dueattendant149.kwhale.network.model.Track>()
@@ -65,7 +67,7 @@ object Downloads {
                     cursor = page.nextCursor
                 } while (!cursor.isNullOrBlank())
                 val uiTracks = collected.map { it.toUi(app.api) }
-                enqueueAll(app, uiTracks)
+                enqueueAll(app, uiTracks, quality = quality)
             }
         }.await()
 
@@ -79,9 +81,59 @@ object Downloads {
     }
 
     fun cancelAllPending(context: Context) {
-        val app = context.applicationContext as KwhaleApp
+        val appContext = context.applicationContext
+        val app = appContext as KwhaleApp
         app.downloadQueue.clearAll()
-        WorkManager.getInstance(context).cancelUniqueWork(BATCH_WORK_NAME)
+        WorkManager.getInstance(appContext).cancelUniqueWork(BATCH_WORK_NAME)
+        runCatching {
+            appContext.getSystemService(NotificationManager::class.java)
+                ?.cancel(TrackDownloader.NOTIFICATION_ID)
+        }
+    }
+
+    /**
+     * Cancels pending queue, deletes every locally downloaded audio file, and
+     * returns the number of removed tracks.
+     */
+    fun deleteAllDownloaded(context: Context): Int {
+        val appContext = context.applicationContext
+        val app = appContext as KwhaleApp
+        cancelAllPending(appContext)
+        val existing = app.downloads.all()
+        existing.forEach { app.downloads.remove(it.remoteId) }
+        return existing.size
+    }
+
+    /**
+     * Recovers interrupted `DOWNLOADING` entries and restarts [BatchDownloadWorker]
+     * if items remain in the queue with no live/enqueued WorkManager job.
+     */
+    fun ensureWorkerRunning(context: Context) {
+        val appContext = context.applicationContext
+        val app = appContext as KwhaleApp
+        if (app.downloadQueue.pendingCount() == 0) return
+        val wm = WorkManager.getInstance(appContext)
+        val future = wm.getWorkInfosForUniqueWork(BATCH_WORK_NAME)
+        future.addListener(
+            {
+                val infos = runCatching { future.get() }.getOrNull().orEmpty()
+                if (app.downloadQueue.pendingCount() == 0) return@addListener
+                val hasActive = infos.any {
+                    it.state == WorkInfo.State.RUNNING ||
+                        it.state == WorkInfo.State.ENQUEUED ||
+                        it.state == WorkInfo.State.BLOCKED
+                }
+                if (!hasActive) {
+                    app.downloadQueue.recoverInterrupted()
+                    scheduleWorker(
+                        appContext,
+                        wifiOnly = app.settings.downloadWifiOnly,
+                        replaceConstraints = true,
+                    )
+                }
+            },
+            ContextCompat.getMainExecutor(appContext),
+        )
     }
 
     fun rescheduleIfPending(context: Context) {
@@ -137,4 +189,15 @@ object Downloads {
             )
             .addTag(WORK_TAG)
             .build()
+}
+
+internal fun computeOverallProgressPercent(
+    completed: Int,
+    currentTrackPercent: Int,
+    total: Int,
+): Int {
+    if (total <= 0) return 0
+    val safeCompleted = completed.coerceIn(0, total)
+    val frac = currentTrackPercent.coerceIn(0, 100) / 100f
+    return (((safeCompleted + frac) / total.toFloat()) * 100f).toInt().coerceIn(0, 100)
 }

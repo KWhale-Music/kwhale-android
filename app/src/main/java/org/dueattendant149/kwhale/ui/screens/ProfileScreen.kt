@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -41,10 +42,13 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import org.dueattendant149.kwhale.design.KwhaleLoadingIndicator
 import org.dueattendant149.kwhale.download.Downloads
+import org.dueattendant149.kwhale.download.TrackDownloadStatus
 import org.dueattendant149.kwhale.ui.components.KwhaleLinearProgress
+import kotlin.math.roundToInt
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -104,6 +108,8 @@ fun ProfileScreen(
     var avatar by remember { mutableStateOf(cached?.avatar) }
     val miniPlayerBottom = LocalMiniPlayerBottomPadding.current
     val downloadedTracks by app.downloadObserver.downloadedTracks.collectAsStateWithLifecycle()
+    val activeDownloads by app.downloadObserver.activeDownloads.collectAsStateWithLifecycle()
+    val libState by app.library.state.collectAsStateWithLifecycle()
     val downloadCount = downloadedTracks.count { it.file().exists() }
     var trackCount by remember { mutableStateOf(cached?.trackCount ?: 0) }
     var playlistCount by remember { mutableStateOf(cached?.playlistCount ?: 0) }
@@ -111,8 +117,22 @@ fun ProfileScreen(
     var loading by remember { mutableStateOf(cached == null) }
     var uploading by remember { mutableStateOf(false) }
     var queueingLikes by remember { mutableStateOf(false) }
+    var showDownloadLikesDialog by remember { mutableStateOf(false) }
+    var confirmDeleteAllLocal by remember { mutableStateOf(false) }
+    var selectedDownloadQuality by remember { mutableStateOf(app.settings.downloadQuality) }
     var smartShuffleLevel by remember { mutableStateOf(app.settings.smartShuffleLevel) }
     var showEditProfile by remember { mutableStateOf(false) }
+    val totalLiked = maxOf(trackCount, libState.tracks.size)
+    val activeQueueCount = remember(activeDownloads) {
+        activeDownloads.count {
+            it.status is TrackDownloadStatus.Queued || it.status is TrackDownloadStatus.Downloading
+        }
+    }
+    val missingLikedCount = (totalLiked - downloadCount).coerceAtLeast(0)
+    val avgDurationSec = remember(libState.tracks) {
+        val durs = libState.tracks.map { (it.durationMs / 1000L).toInt() }.filter { it > 30 }
+        if (durs.isNotEmpty()) durs.average().roundToInt() else 210
+    }
     var showAbout by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
@@ -238,6 +258,166 @@ fun ProfileScreen(
                 Stat(KwhalePlural.formatted(downloadCount), "скачано", Modifier.weight(1f))
             }
         }
+        // Top quick controls: Smart Shuffle & Download All Liked
+        item(contentType = "block") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "Умное перемешивание",
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "$smartShuffleLevel / 10",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Slider(
+                            value = smartShuffleLevel.toFloat(),
+                            onValueChange = { raw ->
+                                val next = kotlin.math.round(raw).toInt().coerceIn(0, 10)
+                                if (next != smartShuffleLevel) {
+                                    smartShuffleLevel = next
+                                    app.settings.smartShuffleLevel = next
+                                }
+                            },
+                            valueRange = 0f..10f,
+                            steps = 9,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = when (smartShuffleLevel) {
+                                0 -> "Абсолютный рандом"
+                                in 1..3 -> "Больше случайности"
+                                in 4..6 -> "Баланс случайности и вкуса"
+                                in 7..9 -> "Ближе к вкусу и текущему треку"
+                                else -> "Максимум подбора"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    enabled = !queueingLikes,
+                    onClick = {
+                        selectedDownloadQuality = app.settings.downloadQuality
+                        showDownloadLikesDialog = true
+                    },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudDownload,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = if (queueingLikes) "Собираем любимые треки…" else "Скачать все любимые треки",
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (queueingLikes) {
+                                KwhaleLoadingIndicator(size = 20.dp)
+                            } else {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        if (activeQueueCount > 0 || downloadCount > 0 || queueingLikes) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = when {
+                                        queueingLikes -> "Собираем список любимых треков…"
+                                        activeQueueCount > 0 ->
+                                            "Офлайн-загрузка: ${KwhalePlural.formatted(downloadCount)} из ${KwhalePlural.formatted(totalLiked)} · в очереди $activeQueueCount"
+                                        else ->
+                                            "Доступно офлайн: ${KwhalePlural.formatted(downloadCount)} из ${KwhalePlural.formatted(totalLiked)}"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                if (queueingLikes) {
+                                    KwhaleLinearProgress()
+                                } else if (activeQueueCount > 0) {
+                                    val progress = downloadCount.toFloat() / totalLiked.coerceAtLeast(1)
+                                    KwhaleLinearProgress(progress = { progress.coerceIn(0f, 1f) })
+                                }
+                            }
+                        }
+                        if (activeQueueCount > 0 || downloadCount > 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            ) {
+                                if (activeQueueCount > 0) {
+                                    TextButton(
+                                        onClick = {
+                                            Downloads.cancelAllPending(context)
+                                            scope.launch { snackbarHost?.showSnackbar("Загрузка отменена") }
+                                        },
+                                    ) {
+                                        Text("Отменить загрузку")
+                                    }
+                                }
+                                if (downloadCount > 0) {
+                                    TextButton(
+                                        onClick = { confirmDeleteAllLocal = true },
+                                    ) {
+                                        Text(
+                                            text = "Удалить локальные",
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item(contentType = "spacer") { Spacer(Modifier.height(14.dp)) }
         if (enrichments.isNotEmpty()) {
             item(contentType = "text") {
                 Text(
@@ -284,7 +464,7 @@ fun ProfileScreen(
             ProfileRow(
                 title = "Изменить профиль и пароль",
                 icon = Icons.Rounded.Edit,
-                shape = groupedItemShape(0, 5),
+                shape = groupedItemShape(0, 4),
                 onClick = { showEditProfile = true },
             )
         }
@@ -292,7 +472,7 @@ fun ProfileScreen(
             ProfileRow(
                 title = "История",
                 icon = Icons.Rounded.History,
-                shape = groupedItemShape(1, 5),
+                shape = groupedItemShape(1, 4),
                 onClick = onHistory,
             )
         }
@@ -300,56 +480,16 @@ fun ProfileScreen(
             ProfileRow(
                 title = "Скачано",
                 icon = Icons.Rounded.CloudDownload,
-                shape = groupedItemShape(2, 5),
+                shape = groupedItemShape(2, 4),
                 onClick = onDownloads,
             )
         }
         item(contentType = "row") {
             Column {
                 ProfileRow(
-                    title = if (queueingLikes) "Собираем любимые треки…" else "Скачать все любимые треки",
-                    subtitle = if (trackCount > 0 && !queueingLikes) {
-                        "На устройстве ${KwhalePlural.formatted(downloadCount)} из ${KwhalePlural.formatted(trackCount)}"
-                    } else {
-                        null
-                    },
-                    icon = Icons.Rounded.CloudDownload,
-                    shape = groupedItemShape(3, 5),
-                    enabled = !queueingLikes,
-                    loading = queueingLikes,
-                    onClick = {
-                        if (queueingLikes) return@ProfileRow
-                        queueingLikes = true
-                        scope.launch {
-                            Downloads.enqueueAllLiked(app)
-                                .onSuccess { queued ->
-                                    snackbarHost?.showSnackbar(
-                                        if (queued > 0) "В очередь добавлено $queued любимых треков"
-                                        else "Все любимые треки уже на устройстве",
-                                    )
-                                }
-                                .onFailure { err ->
-                                    snackbarHost?.showSnackbar(
-                                        "Не удалось получить список лайков: ${readableNetworkError(err)}",
-                                    )
-                                }
-                            queueingLikes = false
-                        }
-                    },
-                )
-                if (queueingLikes) {
-                    KwhaleLinearProgress(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-        item(contentType = "row") {
-            Column {
-                ProfileRow(
                     title = if (uploading) "Загружаем трек…" else "Загрузить трек",
                     icon = Icons.Rounded.Upload,
-                    shape = groupedItemShape(4, 5),
+                    shape = groupedItemShape(3, 4),
                     onClick = {
                         if (!uploading) uploadLauncher.launch(arrayOf("audio/*"))
                     },
@@ -359,63 +499,6 @@ fun ProfileScreen(
                 if (uploading) {
                     KwhaleLinearProgress(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-        item(contentType = "spacer") { Spacer(Modifier.height(14.dp)) }
-        item(contentType = "block") {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Умное перемешивание",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "$smartShuffleLevel / 10",
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Slider(
-                        value = smartShuffleLevel.toFloat(),
-                        onValueChange = { raw ->
-                            val next = kotlin.math.round(raw).toInt().coerceIn(0, 10)
-                            if (next != smartShuffleLevel) {
-                                smartShuffleLevel = next
-                                app.settings.smartShuffleLevel = next
-                            }
-                        },
-                        valueRange = 0f..10f,
-                        steps = 9,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = when (smartShuffleLevel) {
-                            0 -> "Абсолютный рандом"
-                            in 1..3 -> "Больше случайности"
-                            in 4..6 -> "Баланс случайности и вкуса"
-                            in 7..9 -> "Ближе к вкусу и текущему треку"
-                            else -> "Максимум подбора"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -468,6 +551,119 @@ fun ProfileScreen(
         }
     }
 
+    if (confirmDeleteAllLocal) {
+        ExpressiveConfirmDialog(
+            icon = Icons.Rounded.CloudDownload,
+            title = "Удалить все скачанные треки?",
+            message = "С устройства будет удалено ${KwhalePlural.tracks(downloadCount)} (текущая очередь загрузки также будет остановлена).",
+            confirmLabel = "Удалить",
+            destructive = true,
+            onConfirm = {
+                confirmDeleteAllLocal = false
+                scope.launch {
+                    val deleted = withContext(Dispatchers.IO) {
+                        Downloads.deleteAllDownloaded(context)
+                    }
+                    snackbarHost?.showSnackbar("Удалено $deleted треков")
+                }
+            },
+            onDismiss = { confirmDeleteAllLocal = false },
+        )
+    }
+
+    if (showDownloadLikesDialog) {
+        val estimateCount = missingLikedCount.coerceAtLeast(1)
+        val qualityOptions = listOf(
+            "HIGH" to "Opus 160 kbps",
+            "NORMAL" to "Opus 96 kbps",
+            "LOW" to "Opus 64 kbps",
+            "ORIGINAL" to "Оригинал (FLAC / исходник)",
+        )
+        AlertDialog(
+            onDismissRequest = { showDownloadLikesDialog = false },
+            title = { Text("Скачать любимые треки") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (missingLikedCount > 0) {
+                            "Осталось скачать: ${KwhalePlural.formatted(missingLikedCount)} (всего ${KwhalePlural.formatted(totalLiked)})"
+                        } else {
+                            "Проверить и докачать все любимые треки"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        qualityOptions.forEach { (key, label) ->
+                            val sizeHint = estimateDownloadSizeLabel(estimateCount, avgDurationSec, key)
+                            val selected = selectedDownloadQuality == key
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedDownloadQuality = key }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = selected,
+                                    onClick = { selectedDownloadQuality = key },
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(text = label, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = sizeHint,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (app.settings.downloadWifiOnly) {
+                        Text(
+                            text = "Загрузка пойдёт только по Wi-Fi",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val chosen = selectedDownloadQuality
+                        app.settings.downloadQuality = chosen
+                        showDownloadLikesDialog = false
+                        queueingLikes = true
+                        scope.launch {
+                            Downloads.enqueueAllLiked(app, quality = chosen.lowercase())
+                                .onSuccess { queued ->
+                                    snackbarHost?.showSnackbar(
+                                        if (queued > 0) "В очередь добавлено $queued любимых треков"
+                                        else "Все любимые треки уже на устройстве",
+                                    )
+                                }
+                                .onFailure { err ->
+                                    snackbarHost?.showSnackbar(
+                                        "Не удалось получить список лайков: ${readableNetworkError(err)}",
+                                    )
+                                }
+                            queueingLikes = false
+                        }
+                    },
+                ) {
+                    Text("Скачать")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloadLikesDialog = false }) {
+                    Text("Отмена")
+                }
+            },
+        )
+    }
+
     if (showEditProfile) {
         AccountEditDialog(
             app = app,
@@ -515,6 +711,23 @@ fun ProfileScreen(
             onDismiss = { confirmLogout = false },
         )
     }
+}
+
+private fun estimateDownloadSizeLabel(count: Int, avgDurationSec: Int, qualityKey: String): String {
+    val avgSec = avgDurationSec.takeIf { it > 30 } ?: 210
+    val mbPerMin = when (qualityKey.uppercase()) {
+        "LOW" -> 0.48
+        "NORMAL" -> 0.72
+        "HIGH" -> 1.20
+        else -> 7.50
+    }
+    val totalMb = count * (avgSec / 60.0) * mbPerMin
+    val formatted = if (totalMb < 1024.0) {
+        "~${totalMb.roundToInt().coerceAtLeast(1)} МБ"
+    } else {
+        "~${"%.1f".format(totalMb / 1024.0)} ГБ"
+    }
+    return if (qualityKey.uppercase() == "ORIGINAL") "$formatted (примерно)" else formatted
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

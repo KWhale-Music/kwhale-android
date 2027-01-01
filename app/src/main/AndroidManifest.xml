@@ -66,6 +66,10 @@
             tools:node="merge" />
 
         <receiver
+            android:name=".download.DownloadActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".widget.PlayerWidgetReceiver"
             android:exported="true"
             android:label="KWhale: плеер">

@@ -2,7 +2,9 @@ package org.dueattendant149.kwhale.download
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.MediaMetadataRetriever
 import android.net.ConnectivityManager
@@ -11,6 +13,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.ForegroundInfo
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.MainActivity
 import org.dueattendant149.kwhale.R
 import org.dueattendant149.kwhale.player.PlaybackCache
 import java.io.File
@@ -181,11 +184,12 @@ internal object TrackDownloader {
         }
     }
 
-    fun createForegroundInfo(
+    fun createBatchForegroundInfo(
         context: Context,
-        title: String,
-        progress: Int,
-        remainingCount: Int = 0,
+        overallPercent: Int,
+        completed: Int,
+        total: Int,
+        currentTitle: String,
     ): ForegroundInfo {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -197,17 +201,38 @@ internal object TrackDownloader {
                 ),
             )
         }
-        val statusText = buildString {
-            if (progress > 0) append("$progress%") else append("Загрузка…")
-            if (remainingCount > 1) append(" · осталось $remainingCount")
+        val clamped = overallPercent.coerceIn(0, 100)
+        val openIntent = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val cancelIntent = PendingIntent.getBroadcast(
+            context,
+            1,
+            Intent(context, DownloadActionReceiver::class.java).apply {
+                action = DownloadActionReceiver.ACTION_CANCEL_ALL
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val title = if (total > 1) {
+            "Скачивание ($completed/$total) · $clamped%"
+        } else {
+            "Скачивание треков · $clamped%"
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_download_outline_28)
-            .setContentTitle(title.ifBlank { "Скачивание трека" })
-            .setContentText(statusText)
+            .setContentTitle(title)
+            .setContentText(currentTitle.ifBlank { "Подготовка…" })
+            .setContentIntent(openIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setProgress(100, progress, progress <= 0)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setProgress(100, clamped, total <= 0)
+            .addAction(0, "Отменить", cancelIntent)
             .build()
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -216,6 +241,19 @@ internal object TrackDownloader {
             ForegroundInfo(NOTIFICATION_ID, notification)
         }
     }
+
+    fun createForegroundInfo(
+        context: Context,
+        title: String,
+        progress: Int,
+        remainingCount: Int = 0,
+    ): ForegroundInfo = createBatchForegroundInfo(
+        context = context,
+        overallPercent = progress,
+        completed = 0,
+        total = remainingCount.coerceAtLeast(1),
+        currentTitle = title,
+    )
 
     private fun probeAudioFile(file: File): AudioProbe {
         val retriever = MediaMetadataRetriever()

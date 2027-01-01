@@ -6,6 +6,7 @@ import org.dueattendant149.kwhale.data.filterAndSortLibraryTracks
 import org.dueattendant149.kwhale.data.validateUploadSize
 import org.dueattendant149.kwhale.download.DownloadQueueStatus
 import org.dueattendant149.kwhale.download.DownloadQueueStore
+import org.dueattendant149.kwhale.download.computeOverallProgressPercent
 import org.dueattendant149.kwhale.download.normalizeServerOrigin
 import org.dueattendant149.kwhale.player.PlaybackCache
 import org.dueattendant149.kwhale.model.Track as UiTrack
@@ -277,5 +278,41 @@ class LibraryAndDownloadTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `DownloadQueueStore clearAll invokes onCancelAll and recoverInterrupted resets downloading`() {
+        val dir = createTempDirectory("kwhale-dlq-cancel").toFile()
+        try {
+            val file = File(dir, "queue.json")
+            val store = DownloadQueueStore(file)
+            store.enqueueBatch(listOf(uiTrack("a"), uiTrack("b")))
+            store.markDownloading("a")
+
+            // Simulate process restart recovery.
+            val restarted = DownloadQueueStore(file)
+            restarted.recoverInterrupted()
+            assertEquals(DownloadQueueStatus.QUEUED, restarted.find("a")?.status)
+            assertEquals(DownloadQueueStatus.QUEUED, restarted.find("b")?.status)
+
+            var cancelAllFired = false
+            restarted.onCancelAll = { cancelAllFired = true }
+            restarted.clearAll()
+            assertTrue(cancelAllFired)
+            assertEquals(0, restarted.pendingCount())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `computeOverallProgressPercent scales batch progress across total items`() {
+        assertEquals(0, computeOverallProgressPercent(0, 0, 0))
+        assertEquals(0, computeOverallProgressPercent(0, 0, 4))
+        assertEquals(12, computeOverallProgressPercent(0, 50, 4))
+        assertEquals(25, computeOverallProgressPercent(1, 0, 4))
+        assertEquals(62, computeOverallProgressPercent(2, 50, 4))
+        assertEquals(100, computeOverallProgressPercent(4, 100, 4))
+        assertEquals(100, computeOverallProgressPercent(5, 150, 4))
     }
 }

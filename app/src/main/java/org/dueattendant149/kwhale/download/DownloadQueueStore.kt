@@ -69,6 +69,9 @@ class DownloadQueueStore(
     @Volatile
     var onCancelRemoteId: ((String) -> Unit)? = null
 
+    @Volatile
+    var onCancelAll: (() -> Unit)? = null
+
     private val _storageError = MutableStateFlow<String?>(null)
     val storageError: StateFlow<String?> = _storageError.asStateFlow()
 
@@ -91,12 +94,16 @@ class DownloadQueueStore(
     }
 
     /** Hydrates queued items off the main thread before first access. */
-    fun hydrateAsync(scope: CoroutineScope) {
-        if (diskLoaded) return
+    fun hydrateAsync(scope: CoroutineScope, onHydrated: (() -> Unit)? = null) {
+        if (diskLoaded) {
+            onHydrated?.invoke()
+            return
+        }
         scope.launch(Dispatchers.IO) {
             synchronized(lock) {
                 ensureLoadedLocked()
             }
+            onHydrated?.invoke()
         }
     }
 
@@ -346,13 +353,16 @@ class DownloadQueueStore(
         }
     }
 
-    fun clearAll() = synchronized(lock) {
-        ensureLoadedLocked()
-        val origin = activeOrigin
-        val updated = allItems.filterNot { matchesOrigin(it, origin) }
-        if (updated.size != allItems.size) {
-            persistAllLocked(updated)
+    fun clearAll() {
+        synchronized(lock) {
+            ensureLoadedLocked()
+            val origin = activeOrigin
+            val updated = allItems.filterNot { matchesOrigin(it, origin) }
+            if (updated.size != allItems.size) {
+                persistAllLocked(updated)
+            }
         }
+        onCancelAll?.invoke()
     }
 
     fun clearNeedsDrain() {

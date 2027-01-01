@@ -700,15 +700,6 @@ fun TrackRow(
                         )
                     }
                     when (downloadStatus) {
-                        is org.dueattendant149.kwhale.download.TrackDownloadStatus.Downloaded -> {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.DownloadDone,
-                                contentDescription = "Скачано",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
                         org.dueattendant149.kwhale.download.TrackDownloadStatus.Queued -> {
                             Spacer(Modifier.width(6.dp))
                             Icon(
