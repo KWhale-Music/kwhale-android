@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Button
@@ -40,7 +41,9 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import org.dueattendant149.kwhale.design.KwhaleLoadingIndicator
+import org.dueattendant149.kwhale.download.Downloads
 import org.dueattendant149.kwhale.ui.components.KwhaleLinearProgress
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -107,6 +110,8 @@ fun ProfileScreen(
     var enrichments by remember { mutableStateOf(cached?.enrichments.orEmpty()) }
     var loading by remember { mutableStateOf(cached == null) }
     var uploading by remember { mutableStateOf(false) }
+    var queueingLikes by remember { mutableStateOf(false) }
+    var smartShuffleLevel by remember { mutableStateOf(app.settings.smartShuffleLevel) }
     var showEditProfile by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
@@ -279,7 +284,7 @@ fun ProfileScreen(
             ProfileRow(
                 title = "Изменить профиль и пароль",
                 icon = Icons.Rounded.Edit,
-                shape = groupedItemShape(0, 4),
+                shape = groupedItemShape(0, 5),
                 onClick = { showEditProfile = true },
             )
         }
@@ -287,7 +292,7 @@ fun ProfileScreen(
             ProfileRow(
                 title = "История",
                 icon = Icons.Rounded.History,
-                shape = groupedItemShape(1, 4),
+                shape = groupedItemShape(1, 5),
                 onClick = onHistory,
             )
         }
@@ -295,16 +300,56 @@ fun ProfileScreen(
             ProfileRow(
                 title = "Скачано",
                 icon = Icons.Rounded.CloudDownload,
-                shape = groupedItemShape(2, 4),
+                shape = groupedItemShape(2, 5),
                 onClick = onDownloads,
             )
         }
         item(contentType = "row") {
             Column {
                 ProfileRow(
+                    title = if (queueingLikes) "Собираем любимые треки…" else "Скачать все любимые треки",
+                    subtitle = if (trackCount > 0 && !queueingLikes) {
+                        "На устройстве ${KwhalePlural.formatted(downloadCount)} из ${KwhalePlural.formatted(trackCount)}"
+                    } else {
+                        null
+                    },
+                    icon = Icons.Rounded.CloudDownload,
+                    shape = groupedItemShape(3, 5),
+                    enabled = !queueingLikes,
+                    loading = queueingLikes,
+                    onClick = {
+                        if (queueingLikes) return@ProfileRow
+                        queueingLikes = true
+                        scope.launch {
+                            Downloads.enqueueAllLiked(app)
+                                .onSuccess { queued ->
+                                    snackbarHost?.showSnackbar(
+                                        if (queued > 0) "В очередь добавлено $queued любимых треков"
+                                        else "Все любимые треки уже на устройстве",
+                                    )
+                                }
+                                .onFailure { err ->
+                                    snackbarHost?.showSnackbar(
+                                        "Не удалось получить список лайков: ${readableNetworkError(err)}",
+                                    )
+                                }
+                            queueingLikes = false
+                        }
+                    },
+                )
+                if (queueingLikes) {
+                    KwhaleLinearProgress(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+        item(contentType = "row") {
+            Column {
+                ProfileRow(
                     title = if (uploading) "Загружаем трек…" else "Загрузить трек",
                     icon = Icons.Rounded.Upload,
-                    shape = groupedItemShape(3, 4),
+                    shape = groupedItemShape(4, 5),
                     onClick = {
                         if (!uploading) uploadLauncher.launch(arrayOf("audio/*"))
                     },
@@ -314,6 +359,63 @@ fun ProfileScreen(
                 if (uploading) {
                     KwhaleLinearProgress(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+        item(contentType = "spacer") { Spacer(Modifier.height(14.dp)) }
+        item(contentType = "block") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shuffle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Умное перемешивание",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "$smartShuffleLevel / 10",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Slider(
+                        value = smartShuffleLevel.toFloat(),
+                        onValueChange = { raw ->
+                            val next = kotlin.math.round(raw).toInt().coerceIn(0, 10)
+                            if (next != smartShuffleLevel) {
+                                smartShuffleLevel = next
+                                app.settings.smartShuffleLevel = next
+                            }
+                        },
+                        valueRange = 0f..10f,
+                        steps = 9,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = when (smartShuffleLevel) {
+                            0 -> "Абсолютный рандом"
+                            in 1..3 -> "Больше случайности"
+                            in 4..6 -> "Баланс случайности и вкуса"
+                            in 7..9 -> "Ближе к вкусу и текущему треку"
+                            else -> "Максимум подбора"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -447,6 +549,7 @@ private fun ProfileRow(
     title: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
+    subtitle: String? = null,
     shape: RoundedCornerShape = RoundedCornerShape(20.dp),
     destructive: Boolean = false,
     enabled: Boolean = true,
@@ -490,16 +593,24 @@ private fun ProfileRow(
                 }
             }
             Spacer(Modifier.width(12.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = when {
-                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                    destructive -> MaterialTheme.colorScheme.error
-                    else -> MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = when {
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                        destructive -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (loading) {
                 KwhaleLoadingIndicator(size = 20.dp)
             } else {

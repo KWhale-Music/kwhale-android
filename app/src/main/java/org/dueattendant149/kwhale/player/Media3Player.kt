@@ -575,7 +575,7 @@ class Media3Player(
             return
         }
         pendingQueue = null
-        applyPlannedQueueToController(current, requestSmartShuffleAfter = planner.shuffleEnabled && settings.smartShuffleEnabled)
+        applyPlannedQueueToController(current, requestSmartShuffleAfter = planner.shuffleEnabled && settings.smartShuffleLevel > 0)
         if (settings.autoOpenPlayerOnPlay) {
             _autoOpenRequests.tryEmit(Unit)
         }
@@ -896,7 +896,7 @@ class Media3Player(
         } else if (current != null && wasBuilding) {
             rebuildControllerAroundCurrent(current)
         }
-        if (enabled && settings.smartShuffleEnabled) {
+        if (enabled && settings.smartShuffleLevel > 0) {
             requestServerSmartShuffle(fromAutoStart = false)
         }
         publish()
@@ -944,9 +944,15 @@ class Media3Player(
             .mapNotNull { it.remoteId?.takeIf { rid -> rid.isNotBlank() } }
             .take(2000)
         if (tailIds.size <= 1) return
+        val level = settings.smartShuffleLevel.coerceIn(0, 10)
+        if (level == 0) return
         smartShuffleJob = scope.launch {
             val resp = org.dueattendant149.kwhale.util.suspendRunCatching {
-                api.smartShuffle(trackIds = tailIds, seedTrackId = seedRemoteId)
+                api.smartShuffle(
+                    trackIds = tailIds,
+                    seedTrackId = seedRemoteId,
+                    smartness = level,
+                )
             }.getOrNull() ?: return@launch
             // Keep the queue strictly static if the user replaced/navigated it while waiting.
             if (queueEpoch != expectedEpoch || !planner.shuffleEnabled) return@launch

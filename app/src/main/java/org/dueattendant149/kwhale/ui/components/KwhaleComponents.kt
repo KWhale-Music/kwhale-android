@@ -691,7 +691,11 @@ fun TrackRow(
                         Text(
                             text = " · ${formatDuration(track.durationMs)}",
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (downloadStatus is org.dueattendant149.kwhale.download.TrackDownloadStatus.Downloaded) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             maxLines = 1,
                         )
                     }

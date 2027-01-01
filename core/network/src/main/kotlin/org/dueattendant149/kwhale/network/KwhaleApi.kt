@@ -400,11 +400,17 @@ class KwhaleApi(
         trackIds: List<String>,
         seedTrackId: String? = null,
         seed: Int? = null,
+        smartness: Int? = null,
     ): ShuffleResponse = client.post(
         "/recommendations/shuffle",
         json.encodeToString(
             ShuffleRequest.serializer(),
-            ShuffleRequest(trackIds = trackIds, seedTrackId = seedTrackId, seed = seed),
+            ShuffleRequest(
+                trackIds = trackIds,
+                seedTrackId = seedTrackId,
+                seed = seed,
+                smartness = smartness,
+            ),
         ),
         ShuffleResponse.serializer(),
     )

@@ -96,6 +96,7 @@ data class ShuffleRequest(
     val trackIds: List<String>,
     val seedTrackId: String? = null,
     val seed: Int? = null,
+    val smartness: Int? = null,
 )
 
 @Serializable

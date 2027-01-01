@@ -86,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -165,6 +166,7 @@ fun PlayerScreen(
 
     val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
     val dislikedOverrides by app.reactions.dislikedOverrides.collectAsStateWithLifecycle()
+    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsStateWithLifecycle()
     val censorshipOverrides by app.reactions.censorshipOverrides.collectAsStateWithLifecycle()
     val censorshipInFlight by app.reactions.censorshipInFlight.collectAsStateWithLifecycle()
     val playbackError by app.player.playbackError.collectAsStateWithLifecycle()
@@ -172,6 +174,7 @@ fun PlayerScreen(
     val lyricsEnabled = serverConfig?.features?.lyrics ?: true
 
     val trackKey = track.remoteId ?: track.id.toString()
+    val isLocallyDownloaded = downloadStatuses[trackKey] is org.dueattendant149.kwhale.download.TrackDownloadStatus.Downloaded
     val liked = app.reactions.isLiked(trackKey, track.isLiked, likedOverrides)
     val disliked = app.reactions.isDisliked(trackKey, track.isDisliked, dislikedOverrides)
     val censorshipReported = app.reactions.isCensorshipReported(
@@ -362,7 +365,11 @@ fun PlayerScreen(
             label = "likeBg",
         )
         val likeTint by animateColorAsState(
-            targetValue = if (liked) palette.onActiveChipSurface else palette.onControlSurface,
+            targetValue = when {
+                isLocallyDownloaded -> if (likeBg.luminance() > 0.4f) Color(0xFF146C43) else Color(0xFF6EE7B7)
+                liked -> palette.onActiveChipSurface
+                else -> palette.onControlSurface
+            },
             animationSpec = if (reducedMotion) snap() else tween(220, easing = KwhaleMotion.emphasized),
             label = "likeTint",
         )

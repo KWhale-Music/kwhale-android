@@ -136,7 +136,7 @@ class KwhaleApp : Application() {
 
     private val scopeEpoch = java.util.concurrent.atomic.AtomicLong(0L)
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
@@ -185,8 +185,13 @@ class KwhaleApp : Application() {
                 val rid = track.remoteId
                 if (!rid.isNullOrBlank()) {
                     library.onTrackLiked(track.toApiStub(), rid, liked)
-                    if (liked && settings.autoDownloadLikes) {
-                        Downloads.enqueue(this, track)
+                    if (settings.autoDownloadLikes) {
+                        if (liked) {
+                            Downloads.enqueue(this, track)
+                        } else {
+                            Downloads.cancel(this, rid)
+                            downloads.remove(rid)
+                        }
                     }
                 }
             },

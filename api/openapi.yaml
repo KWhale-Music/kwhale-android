@@ -2304,6 +2304,12 @@ components:
           items: { type: string }
         seedTrackId: { type: string, nullable: true }
         seed: { type: integer, nullable: true }
+        smartness:
+          type: integer
+          minimum: 0
+          maximum: 10
+          default: 10
+          nullable: true
 
     ShuffleResponse:
       type: object

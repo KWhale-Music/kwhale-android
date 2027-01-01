@@ -123,6 +123,7 @@ fun SearchScreen(
     var immediateSearch by remember { mutableStateOf(false) }
 
     val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsStateWithLifecycle()
     val playerState by app.player.state.collectAsStateWithLifecycle()
     val currentRemoteId = playerState.current?.remoteId
     val snackbar = LocalSnackbarHost.current
@@ -521,6 +522,7 @@ fun SearchScreen(
                                         liked = app.reactions.isLiked(track.id, track.isLiked, likedOverrides),
                                         isCurrent = track.id == currentRemoteId,
                                         groupedShape = groupedItemShape(index, tracks.size),
+                                        downloadStatus = downloadStatuses[track.id],
                                         onClick = {
                                             focusManager.clearFocus()
                                             app.player.playQueue(tracks.map { it.toUi(app.api) }, index, surface = "search")

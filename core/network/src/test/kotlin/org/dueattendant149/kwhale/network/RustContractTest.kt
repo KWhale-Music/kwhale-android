@@ -80,6 +80,16 @@ class RustContractTest {
         val cfg = json.decodeFromString(Config.serializer(), cfgRaw)
         assertEquals("0.1.30", cfg.minClientVersion)
         assertEquals(100, cfg.limits.eventBatchSize)
+
+        val shuffleJson = json.encodeToString(
+            org.dueattendant149.kwhale.network.model.ShuffleRequest.serializer(),
+            org.dueattendant149.kwhale.network.model.ShuffleRequest(
+                trackIds = listOf("1", "2", "3"),
+                seedTrackId = "1",
+                smartness = 5,
+            ),
+        )
+        assertTrue(shuffleJson.contains("\"smartness\":5"))
     }
 
     @Test

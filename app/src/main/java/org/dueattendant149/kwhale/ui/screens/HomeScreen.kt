@@ -129,6 +129,7 @@ fun HomeScreen(
     var loadingMixId by remember { mutableStateOf<String?>(null) }
 
     val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsStateWithLifecycle()
     val playerState by app.player.state.collectAsStateWithLifecycle()
     val serverConfig by app.serverConfigFlow.collectAsStateWithLifecycle()
     val aiMixEnabled = serverConfig?.features?.aiMix ?: true
@@ -846,6 +847,7 @@ fun HomeScreen(
                                     section = section,
                                     app = app,
                                     likedOverrides = likedOverrides,
+                                    downloadStatuses = downloadStatuses,
                                     currentRemoteId = currentRemoteId,
                                     onPlay = { tracks, index ->
                                         app.player.playQueue(tracks.map { it.toUi(app.api) }, index, surface = "home")
@@ -944,6 +946,7 @@ private fun LazyListScope.TrackItems(
     section: HomeSection,
     app: KwhaleApp,
     likedOverrides: Map<String, Boolean>,
+    downloadStatuses: Map<String, org.dueattendant149.kwhale.download.TrackDownloadStatus>,
     currentRemoteId: String?,
     onPlay: (List<ApiTrack>, Int) -> Unit,
     onToggleLike: (ApiTrack) -> Unit,
@@ -957,6 +960,7 @@ private fun LazyListScope.TrackItems(
             liked = app.reactions.isLiked(track.id, track.isLiked, likedOverrides),
             isCurrent = track.id == currentRemoteId,
             groupedShape = groupedItemShape(index, tracks.size),
+            downloadStatus = downloadStatuses[track.id],
             onClick = { onPlay(tracks, index) },
             onToggleLike = { onToggleLike(track) },
             onOverflow = { onMenu(track) },

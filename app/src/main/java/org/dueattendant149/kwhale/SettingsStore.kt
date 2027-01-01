@@ -66,9 +66,30 @@ class SettingsStore(context: Context) {
             .takeIf { it in CACHE_LIMIT_OPTIONS_MB } ?: 1024
         set(value) { prefs.edit().putInt("cache_limit_mb", value).apply() }
 
+    var smartShuffleLevel: Int
+        get() {
+            if (prefs.contains("smart_shuffle_level")) {
+                return prefs.getInt("smart_shuffle_level", 10).coerceIn(0, 10)
+            }
+            return if (prefs.getBoolean("smart_shuffle_enabled", true)) 10 else 0
+        }
+        set(value) {
+            val clamped = value.coerceIn(0, 10)
+            prefs.edit()
+                .putInt("smart_shuffle_level", clamped)
+                .putBoolean("smart_shuffle_enabled", clamped > 0)
+                .apply()
+        }
+
     var smartShuffleEnabled: Boolean
-        get() = prefs.getBoolean("smart_shuffle_enabled", true)
-        set(value) { prefs.edit().putBoolean("smart_shuffle_enabled", value).apply() }
+        get() = smartShuffleLevel > 0
+        set(value) {
+            smartShuffleLevel = if (value) {
+                smartShuffleLevel.takeIf { it > 0 } ?: 10
+            } else {
+                0
+            }
+        }
 
     // ── Playback queue prefetch (Spotify-style 10-15s head) ─────────────
     var prefetchEnabled: Boolean

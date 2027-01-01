@@ -83,7 +83,7 @@ fun SettingsScreen(
     val showAccount = remember { mutableStateOf(false) }
     val settings = app.settings
     var prefetchEnabled by remember { mutableStateOf(settings.prefetchEnabled) }
-    var smartShuffleEnabled by remember { mutableStateOf(settings.smartShuffleEnabled) }
+    var smartShuffleLevel by remember { mutableStateOf(settings.smartShuffleLevel) }
     var streamQuality by remember { mutableStateOf(settings.streamQuality) }
     var downloadQuality by remember { mutableStateOf(settings.downloadQuality) }
     var cacheLimitMb by remember { mutableStateOf(settings.cacheLimitMb) }
@@ -175,12 +175,16 @@ fun SettingsScreen(
             ExpressiveSectionTitle("Воспроизведение и очередь")
             ExpressiveToggleRow(
                 title = "Умное перемешивание",
-                subtitle = "Учитывать вкусы и разносить одного артиста и альбом в очереди",
-                checked = smartShuffleEnabled,
+                subtitle = if (smartShuffleLevel == 0) {
+                    "Выключено · абсолютный рандом (уровень 0/10)"
+                } else {
+                    "Уровень $smartShuffleLevel/10 · точная настройка в профиле"
+                },
+                checked = smartShuffleLevel > 0,
                 shape = groupedItemShape(0, 7),
-                onCheckedChange = {
-                    smartShuffleEnabled = it
-                    settings.smartShuffleEnabled = it
+                onCheckedChange = { enabled ->
+                    settings.smartShuffleEnabled = enabled
+                    smartShuffleLevel = settings.smartShuffleLevel
                 },
             )
             ExpressiveToggleRow(
@@ -291,30 +295,12 @@ fun SettingsScreen(
             )
             ExpressiveToggleRow(
                 title = "Автоскачивание лайков",
-                subtitle = "Сохранять новые любимые треки в память устройства",
+                subtitle = "Скачивать новые любимые треки и удалять с устройства при снятии лайка",
                 checked = autoDownloadLikes,
                 shape = groupedItemShape(4, 8),
                 onCheckedChange = { enabled ->
                     autoDownloadLikes = enabled
                     settings.autoDownloadLikes = enabled
-                    if (enabled) {
-                        scope.launch {
-                            app.library.preloadFromDisk()
-                            if (app.library.state.value.tracks.isEmpty()) {
-                                app.library.ensureSynced(force = false)
-                            }
-                            val libState = app.library.state.value
-                            val likedTracks = libState.tracks
-                                .filterNot { it.id in libState.pendingRemovedTrackIds }
-                                .map { it.toUi(app.api) }
-                            if (likedTracks.isEmpty()) return@launch
-                            val queued = Downloads.enqueueAll(context, likedTracks)
-                            snackbar?.showSnackbar(
-                                if (queued > 0) "В очередь добавлено $queued любимых треков"
-                                else "Все любимые треки уже скачаны",
-                            )
-                        }
-                    }
                 },
             )
             ExpressiveToggleRow(

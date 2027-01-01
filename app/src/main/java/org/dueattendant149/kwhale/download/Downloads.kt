@@ -8,8 +8,12 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import org.dueattendant149.kwhale.KwhaleApp
+import org.dueattendant149.kwhale.data.toUi
 import org.dueattendant149.kwhale.model.Track
+import org.dueattendant149.kwhale.util.suspendRunCatching
 
 object Downloads {
 
@@ -44,6 +48,26 @@ object Downloads {
         }
         return queued
     }
+
+    /**
+     * Fetches all liked tracks via full cursor pagination on [KwhaleApp.appScope]
+     * (so leaving the calling screen never cancels it) and enqueues every track
+     * that is not already downloaded on disk.
+     */
+    suspend fun enqueueAllLiked(app: KwhaleApp): Result<Int> =
+        app.appScope.async(Dispatchers.IO) {
+            suspendRunCatching {
+                val collected = mutableListOf<org.dueattendant149.kwhale.network.model.Track>()
+                var cursor: String? = null
+                do {
+                    val page = app.api.libraryTracks(cursor = cursor, limit = 100)
+                    collected.addAll(page.items)
+                    cursor = page.nextCursor
+                } while (!cursor.isNullOrBlank())
+                val uiTracks = collected.map { it.toUi(app.api) }
+                enqueueAll(app, uiTracks)
+            }
+        }.await()
 
     fun cancel(context: Context, remoteId: String) {
         val app = context.applicationContext as KwhaleApp

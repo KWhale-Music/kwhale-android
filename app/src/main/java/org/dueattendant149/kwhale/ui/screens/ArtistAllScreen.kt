@@ -117,6 +117,7 @@ private fun ArtistTracks(
     var error by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableStateOf(0) }
     val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsStateWithLifecycle()
     val playerState by app.player.state.collectAsStateWithLifecycle()
     val snackbarHost = LocalSnackbarHost.current
     val scope = rememberCoroutineScope()
@@ -203,6 +204,7 @@ private fun ArtistTracks(
                 isCurrent = playerState.current?.remoteId == track.id,
                 isPlaying = playerState.isPlaying,
                 groupedShape = groupedItemShape(index, items.size),
+                downloadStatus = downloadStatuses[track.id],
                 onClick = { app.player.playQueue(items.map { it.toUi(app.api) }, index, surface = "artist") },
                 onToggleLike = {
                     app.reactions.toggleLike(

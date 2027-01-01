@@ -69,6 +69,7 @@ fun HistoryScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
     val likedOverrides by app.reactions.likedOverrides.collectAsStateWithLifecycle()
+    val downloadStatuses by app.downloadObserver.statusesByRemoteId.collectAsStateWithLifecycle()
     val playerState by app.player.state.collectAsStateWithLifecycle()
     val snackbarHost = LocalSnackbarHost.current
     val scope = rememberCoroutineScope()
@@ -148,6 +149,7 @@ fun HistoryScreen(
                     isCurrent = playerState.current?.remoteId == track.id,
                     isPlaying = playerState.isPlaying,
                     groupedShape = groupedItemShape(index, tracks.size),
+                    downloadStatus = downloadStatuses[track.id],
                     onClick = {
                         onPlay(tracks.map { it.toUi(app.api) }, index)
                     },
