@@ -100,6 +100,8 @@ class Media3Player(
     @Volatile
     private var degradedUntilElapsedMs: Long = 0L
 
+    private var consecutiveSlowStarts: Int = 0
+
     val activeSurface: String get() = currentSurface
     val activeMixId: String? get() = currentMixId
 
@@ -326,6 +328,7 @@ class Media3Player(
             publish()
         }
 
+        @OptIn(UnstableApi::class)
         override fun onPlaybackStateChanged(playbackState: Int) {
             val ctrl = controller
             when (playbackState) {
@@ -343,11 +346,31 @@ class Media3Player(
                         if (track != null && key != null && key != loggedReadyKey) {
                             val elapsed = SystemClock.elapsedRealtime() - playRequestedAt
                             Log.i("KWhalePrefetch", "first-frame ${elapsed}ms (${track.title})")
-                            if (elapsed > 3_000L && settings.streamQuality == "AUTO") {
-                                markNetworkDegraded(severe = elapsed > 7_000L)
-                            } else if (elapsed < 1_000L && isUnmeteredNetwork()) {
-                                degradedQuality = null
-                                degradedUntilElapsedMs = 0L
+                            val curItem = ctrl?.currentMediaItem
+                            val curUri = curItem?.localConfiguration?.uri
+                            val curCacheKey = curItem?.mediaMetadata?.extras?.getString(EXTRA_CACHE_KEY)
+                            val isLocalOrCached = curUri?.scheme == "file" ||
+                                curCacheKey?.endsWith(":local") == true ||
+                                (curCacheKey != null && settings.cacheLimitMb > 0 &&
+                                    PlaybackCache.get(context, settings.cacheLimitMb).isFullyCached(curCacheKey))
+                            if (isLocalOrCached) {
+                                consecutiveSlowStarts = 0
+                            } else if (settings.streamQuality == "AUTO") {
+                                if (elapsed > 3_000L) {
+                                    consecutiveSlowStarts += 1
+                                    if (consecutiveSlowStarts >= 2) {
+                                        markNetworkDegraded(severe = elapsed > 7_000L)
+                                        consecutiveSlowStarts = 0
+                                    }
+                                } else {
+                                    consecutiveSlowStarts = 0
+                                    if (elapsed < 1_000L && isUnmeteredNetwork()) {
+                                        degradedQuality = null
+                                        degradedUntilElapsedMs = 0L
+                                    }
+                                }
+                            } else {
+                                consecutiveSlowStarts = 0
                             }
                             loggedReadyKey = key
                         }
