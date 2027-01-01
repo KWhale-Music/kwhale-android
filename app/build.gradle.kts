@@ -30,8 +30,8 @@ android {
         applicationId = "org.dueattendant149.kwhale"
         minSdk = 31
         targetSdk = 35
-        versionCode = 43
-        versionName = "0.2.1"
+        versionCode = 44
+        versionName = "0.2.2"
         buildConfigField("String", "API_BASE_URL", "\"https://music.dueattendant149.org/v1\"")
     }
 
